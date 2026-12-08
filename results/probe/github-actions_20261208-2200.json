@@ -1,0 +1,67 @@
+{
+ "meta": {
+  "env": "github-actions",
+  "started_beijing": "2026-12-08 22:00",
+  "finished_beijing": "2026-12-08 22:04",
+  "probe": "probe-1.3 (2026-12-09)",
+  "python": "3.12.16",
+  "akshare": "1.20.75",
+  "os": "Linux 7.0.0-1020-azure",
+  "baostock": "00.9.40",
+  "recent_trading_day": "20261208",
+  "prev_trading_day": "20261207",
+  "calendar_source": "新浪交易日历"
+ },
+ "results": [
+  {
+   "group": "14 第三轮补测",
+   "name": "批量速度：20 只个股 2016 年起日线（腾讯）",
+   "source": "腾讯",
+   "purpose": "估算拉全市场历史要多久",
+   "rows": 41860,
+   "first": null,
+   "last": null,
+   "note": "20/20 只成功，平均每只 5.6 秒（含 0.5 秒间隔）；全市场 5225 只约 490 分钟",
+   "status": "ok",
+   "seconds": 138.0
+  },
+  {
+   "group": "14 第三轮补测",
+   "name": "批量速度：20 只个股 2016 年起日线（新浪）",
+   "source": "新浪",
+   "purpose": "估算拉全市场历史要多久",
+   "rows": 40310,
+   "first": null,
+   "last": null,
+   "note": "19/20 只成功，平均每只 2.8 秒（含 0.5 秒间隔）；全市场 5225 只约 245 分钟",
+   "status": "ok",
+   "seconds": 56.2
+  },
+  {
+   "group": "14 第三轮补测",
+   "name": "上交所 ETF 份额历史能查到多早",
+   "source": "上交所",
+   "purpose": "稳市资金回测（2015、2018 等年份）",
+   "rows": 6,
+   "first": null,
+   "last": null,
+   "note": "20150708：70 只；20160104：74 只；20180102：88 只；20190102：108 只；20200102：169 只；20220104：382 只",
+   "status": "ok",
+   "seconds": 25.9
+  }
+ ],
+ "extra": {
+  "bulk_腾讯": {
+   "ok": 20,
+   "tried": 20,
+   "sec_per_stock": 5.63,
+   "n_all": 5225
+  },
+  "bulk_新浪": {
+   "ok": 19,
+   "tried": 20,
+   "sec_per_stock": 2.81,
+   "n_all": 5225
+  }
+ }
+}
