@@ -37,7 +37,7 @@ import pandas as pd
 
 CALL_TIMEOUT = 120          # 单项测试最长等待秒数
 PAUSE = 0.6                 # 两项测试之间停一下，避免被网站当成抓取
-VERSION = "probe-1.0 (2026-12-08)"
+VERSION = "probe-1.1 (2026-12-09)"
 
 # ---------------------------------------------------------------- 隐私：清洗出错信息
 
@@ -186,7 +186,7 @@ def recent_trading_days():
         EXTRA["calendar_source"] = "按工作日推算（交易日历没取到）"
     past = [d for d in days if d <= cutoff]
     pick = lambda k: past[-k].strftime("%Y%m%d") if len(past) >= k else past[0].strftime("%Y%m%d")
-    return pick(1), pick(31), pick(251)
+    return pick(1), pick(2), pick(31), pick(251)
 
 
 # ---------------------------------------------------------------- 各组测试
@@ -194,7 +194,8 @@ def recent_trading_days():
 
 def tests(ak):
     today = bj_now().strftime("%Y%m%d")
-    D1, D30, D250 = recent_trading_days()
+    D1, D2, D30, D250 = recent_trading_days()
+    EXTRA["prev_trading_day"] = D2
     EXTRA["recent_trading_day"] = D1
     dash = lambda d: f"{d[:4]}-{d[4:6]}-{d[6:]}"
     print(f"最近一个已收盘交易日：{D1}（{EXTRA['calendar_source']}）\n")
@@ -274,7 +275,7 @@ def tests(ak):
         return out
 
     def bs_single():
-        o = EXTRA.setdefault("baostock", run_with_timeout(bs_tests, 400))
+        o = EXTRA.setdefault("baostock", run_with_timeout(bs_tests, 180))
         if "single" not in o:
             return o
         n, f, l, msg = o["single"]
@@ -293,7 +294,7 @@ def tests(ak):
             return {"ok": False, "note": o.get("note", "Baostock 未登录成功")}
         return {"rows": o["basic"], "note": f"含已退市 {o['basic_delisted']} 只；2016-01-04 当日证券列表 {o['all_2016']} 条"}
 
-    record(G, "个股日线历史 600000（Baostock）", "Baostock", "个股日线备用、复权", bs_single, timeout=420)
+    record(G, "个股日线历史 600000（Baostock）", "Baostock", "个股日线备用、复权", bs_single, timeout=200)
     record(G, "某一天全市场日线一次取完（Baostock）", "Baostock", "按日批量取全市场，回测最省时", bs_day)
     record(G, "证券基本资料含退市日期（Baostock）", "Baostock", "按当时的股票范围回测，避免幸存者偏差", bs_basic)
 
@@ -366,9 +367,9 @@ def tests(ak):
 
         def ths_hist():
             firsts = []
-            for n in tp[:3]:
+            for n in tp[:2]:
                 try:
-                    df = ak.stock_board_concept_index_ths(symbol=n, start_date="20050101", end_date=today)
+                    df = ak.stock_board_concept_index_ths(symbol=n, start_date="20100101", end_date=today)
                     f, _ = date_range(df)
                     if f:
                         firsts.append(f"{n} {f}")
@@ -376,7 +377,7 @@ def tests(ak):
                     pass
                 time.sleep(0.5)
             return {"rows": len(firsts), "note": "；".join(firsts) or "都没取到", "ok": bool(firsts)}
-        record(G, "同花顺概念指数历史长度（抽查）", "同花顺", "概念板块备用来源", ths_hist, quick=False)
+        record(G, "同花顺概念指数历史长度（抽查）", "同花顺", "概念板块备用来源", ths_hist, quick=False, timeout=600)
 
     sw2 = record(G, "申万二级行业列表（当日分析表）", "申万宏源", "主线候选：申万二级",
                  lambda: ak.index_analysis_daily_sw(symbol="二级行业", start_date=D1, end_date=D1))
@@ -462,6 +463,77 @@ def tests(ak):
                                              start_date=f"{dash(D1)} 09:30:00", end_date=f"{dash(D1)} 15:00:00"), quick=False)
 
 
+def alt_tests(ak, D1, D2):
+    """第二轮加测：东方财富连不上时的替代来源。"""
+    G = "12 替代来源（第二轮加测）"
+    today = bj_now().strftime("%Y%m%d")
+
+    def yahoo(tickers):
+        def fn():
+            import yfinance as yf
+            out, ok, rows = [], 0, 0
+            for t in tickers:
+                try:
+                    df = yf.Ticker(t).history(period="max", interval="1d", auto_adjust=False)
+                    if df is not None and len(df):
+                        ok += 1
+                        rows += len(df)
+                        out.append(f"{t}：{df.index.min():%Y-%m-%d} 至 {df.index.max():%Y-%m-%d}，{len(df)} 行")
+                    else:
+                        out.append(f"{t}：空")
+                except Exception as e:  # noqa: BLE001
+                    out.append(f"{t}：失败 {clean(type(e).__name__)}")
+                time.sleep(1)
+            return {"rows": rows, "note": "；".join(out), "ok": ok > 0}
+        return fn
+    record(G, "离岸人民币 CNH=X（Yahoo）", "Yahoo", "汇率：风险警报、大势背景修正", yahoo(["CNH=X"]), timeout=180)
+    record(G, "A股指数和个股（Yahoo）", "Yahoo", "指数、个股日线备用",
+           yahoo(["000001.SS", "399001.SZ", "000300.SS", "399006.SZ", "000852.SS", "600519.SS"]), timeout=300)
+
+    def idx_multi(fn_name, symbols):
+        def fn():
+            f = getattr(ak, fn_name)
+            out, ok = [], 0
+            for sym in symbols:
+                try:
+                    df = f(symbol=sym)
+                    a, b = date_range(df)
+                    if a:
+                        ok += 1
+                    out.append(f"{sym}：{a} 至 {b}，{0 if df is None else len(df)} 行")
+                except Exception as e:  # noqa: BLE001
+                    out.append(f"{sym}：失败 {clean(type(e).__name__)}")
+                time.sleep(0.8)
+            return {"rows": ok, "note": "；".join(out), "ok": ok > 0}
+        return fn
+    record(G, "指数日线（腾讯）", "腾讯", "指数备用（含成交量）",
+           idx_multi("index_zh_daily_tx", ["sh000985", "sh000852", "sz399006", "sh000300"]), timeout=300)
+    record(G, "指数日线（新浪）", "新浪", "指数备用（含成交量）",
+           idx_multi("index_zh_daily_sina", ["sh000852", "sz399006", "sh000300", "sh000905"]), timeout=300)
+
+    record(G, "分时数据 上证指数 1 分钟（新浪）", "新浪", "盘中 K 线反应",
+           lambda: ak.stock_zh_a_hist_min_sina(symbol="sh000001", period="1"))
+    record(G, "分时数据 600519 5 分钟（新浪）", "新浪", "盘中 K 线反应",
+           lambda: ak.stock_zh_a_hist_min_sina(symbol="sh600519", period="5"))
+
+    record(G, "行业资金流（同花顺，即时）", "同花顺", "板块资金流备用",
+           lambda: ak.stock_fund_flow_industry_ths(symbol="即时"), timeout=200)
+    record(G, "概念资金流（同花顺，即时）", "同花顺", "板块资金流备用",
+           lambda: ak.stock_fund_flow_concept_ths(symbol="即时"), timeout=200)
+    record(G, "申万二级行业列表（乐咕乐股）", "乐咕乐股", "主线候选：申万二级", ak.index_second_info_sw)
+
+    record(G, f"上交所 ETF 份额 前一交易日 {D2}", "上交所", "稳市资金：份额晚多久公布",
+           lambda: ak.fund_etf_scale_sse(date=D2))
+    record(G, f"深交所融资融券汇总 前一交易日 {D2}", "深交所", "两融晚多久公布",
+           lambda: ak.stock_margin_szse(date=D2))
+
+    def em_retry():
+        time.sleep(60)
+        df = ak.stock_zh_a_hist_em(symbol="600519", period="daily", start_date="20260101", end_date=today)
+        return df
+    record(G, "东方财富等 60 秒后再试一次（个股日线）", "东方财富", "分辨是被限流还是被封", em_retry, timeout=200)
+
+
 def tushare_tests(D1):
     G = "10 Tushare（需要令牌）"
     token = os.environ.get("TUSHARE_TOKEN", "").strip()
@@ -537,7 +609,8 @@ def write_outputs(out_dir: Path, env: str, started: dt.datetime, versions: dict)
     stamp = started.strftime("%Y%m%d-%H%M")
     meta = {"env": env, "started_beijing": started.strftime("%Y-%m-%d %H:%M"),
             "finished_beijing": bj_now().strftime("%Y-%m-%d %H:%M"), "probe": VERSION, **versions,
-            "recent_trading_day": EXTRA.get("recent_trading_day"), "calendar_source": EXTRA.get("calendar_source")}
+            "recent_trading_day": EXTRA.get("recent_trading_day"), "prev_trading_day": EXTRA.get("prev_trading_day"),
+            "calendar_source": EXTRA.get("calendar_source")}
     extra = {k: v for k, v in EXTRA.items() if k in ("bulk_em", "concept_first_dates", "sw2_count")}
     bsx = EXTRA.get("baostock")
     if isinstance(bsx, dict):
@@ -601,6 +674,12 @@ def main():
     except Exception as e:  # noqa: BLE001 —— 任何意外都要把已有结果写出来
         RESULTS.append({"group": "程序", "name": "测试程序中途出错", "source": "", "purpose": "", "status": "fail",
                         "error": clean(f"{type(e).__name__}: {e}")})
+    try:
+        alt_tests(ak, EXTRA.get("recent_trading_day") or started.strftime("%Y%m%d"),
+                  EXTRA.get("prev_trading_day") or started.strftime("%Y%m%d"))
+    except Exception as e:  # noqa: BLE001
+        RESULTS.append({"group": "12 替代来源（第二轮加测）", "name": "加测中途出错", "source": "", "purpose": "",
+                        "status": "fail", "error": clean(f"{type(e).__name__}: {e}")})
     try:
         tushare_tests(EXTRA.get("recent_trading_day") or started.strftime("%Y%m%d"))
     except Exception as e:  # noqa: BLE001
