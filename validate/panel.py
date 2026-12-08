@@ -33,6 +33,7 @@ def load_stocks(path: Path = CACHE / "stocks.parquet") -> pd.DataFrame:
     df = df[[c for c in cols if c in df.columns]].copy()
     df["date"] = pd.to_datetime(df["date"])
     df = df[(df["close"] > 0) & (df["volume"] > 0)]              # 停牌日（没有成交）不算
+    df = df[df["date"].dt.dayofweek < 5]                          # 数据检查发现 2021-06-27（周日）有 7 行脏数据
     df = df.sort_values(["code", "date"]).reset_index(drop=True)
     for c in ("open", "high", "low", "close", "amount", "float_shares", "hfq_factor"):
         if c in df.columns:
