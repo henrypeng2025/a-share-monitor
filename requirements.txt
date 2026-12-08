@@ -4,3 +4,4 @@ baostock==0.9.4
 pandas>=2.2
 requests>=2.31
 yfinance>=0.2.50
+pyarrow>=15

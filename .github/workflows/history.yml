@@ -1,0 +1,155 @@
+name: history
+# 第 3 步：下载 2009 年以来的历史数据，做数据检查。
+# 原始数据只存在 Actions 缓存里（不进公开仓库）；公开仓库只提交 results/history/ 里的检查结果（统计数字）。
+# 触发：修改 history/RUN（写一行新的时间即可），或在 Actions 页面手动运行。
+# 并行数有上限（个股 6 路 + 其他 3 路），给美股仓库的每日任务留足名额，互不影响。
+on:
+  push:
+    branches: [main]
+    paths: ["history/RUN"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: history
+  cancel-in-progress: false
+
+jobs:
+  universe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: python history/download_stocks.py --shard 0 --nshards 1 --universe-only
+      - uses: actions/cache/save@v4
+        with:
+          path: data/cache/universe.parquet
+          key: ashare-universe-${{ github.run_id }}
+
+  stocks:
+    needs: universe
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/cache/universe.parquet
+          key: ashare-universe-${{ github.run_id }}
+      - run: echo "LIMIT=$(grep -oP 'limit=\K\d+' history/RUN || echo 0)" >> $GITHUB_ENV
+      - run: python history/download_stocks.py --shard ${{ matrix.shard }} --nshards 6 --limit $LIMIT
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            data/cache/stocks_s${{ matrix.shard }}.parquet
+            data/cache/stocks_s${{ matrix.shard }}_log.json
+          key: ashare-stocks-s${{ matrix.shard }}-${{ github.run_id }}
+
+  misc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [index, sw, margin, fx, etf, ths]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: echo "LIMIT=$(grep -oP 'limit=\K\d+' history/RUN || echo 0)" >> $GITHUB_ENV
+      - run: python history/download_misc.py --part ${{ matrix.part }}
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: data/cache/misc_*
+          key: ashare-misc-${{ matrix.part }}-${{ github.run_id }}
+
+  merge:
+    needs: [stocks, misc]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - name: Restore pieces
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/cache/stocks_s0.parquet
+            data/cache/stocks_s0_log.json
+          key: ashare-stocks-s0-${{ github.run_id }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/cache/stocks_s1.parquet
+            data/cache/stocks_s1_log.json
+          key: ashare-stocks-s1-${{ github.run_id }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/cache/stocks_s2.parquet
+            data/cache/stocks_s2_log.json
+          key: ashare-stocks-s2-${{ github.run_id }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/cache/stocks_s3.parquet
+            data/cache/stocks_s3_log.json
+          key: ashare-stocks-s3-${{ github.run_id }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/cache/stocks_s4.parquet
+            data/cache/stocks_s4_log.json
+          key: ashare-stocks-s4-${{ github.run_id }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/cache/stocks_s5.parquet
+            data/cache/stocks_s5_log.json
+          key: ashare-stocks-s5-${{ github.run_id }}
+      - uses: actions/cache/restore@v4
+        with: {path: "data/cache/misc_*", key: "ashare-misc-index-${{ github.run_id }}"}
+      - uses: actions/cache/restore@v4
+        with: {path: "data/cache/misc_*", key: "ashare-misc-sw-${{ github.run_id }}"}
+      - uses: actions/cache/restore@v4
+        with: {path: "data/cache/misc_*", key: "ashare-misc-margin-${{ github.run_id }}"}
+      - uses: actions/cache/restore@v4
+        with: {path: "data/cache/misc_*", key: "ashare-misc-fx-${{ github.run_id }}"}
+      - uses: actions/cache/restore@v4
+        with: {path: "data/cache/misc_*", key: "ashare-misc-etf-${{ github.run_id }}"}
+      - uses: actions/cache/restore@v4
+        with: {path: "data/cache/misc_*", key: "ashare-misc-ths-${{ github.run_id }}"}
+      - run: ls -la data/cache || true
+      - run: python history/merge_check.py
+      - name: Save merged raw data (private cache, not in the repo)
+        uses: actions/cache/save@v4
+        with:
+          path: data/cache
+          key: ashare-raw-v1-${{ github.run_id }}
+      - name: Privacy check
+        run: python tools/privacy_check.py results/history
+      - name: Commit data check
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/history
+          git commit -m "history: 第 3 步历史数据检查 $(date -u +%FT%TZ)" || { echo "nothing to commit"; exit 0; }
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
