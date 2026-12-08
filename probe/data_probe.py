@@ -37,7 +37,7 @@ import pandas as pd
 
 CALL_TIMEOUT = 120          # 单项测试最长等待秒数
 PAUSE = 0.6                 # 两项测试之间停一下，避免被网站当成抓取
-VERSION = "probe-1.2 (2026-12-09)"
+VERSION = "probe-1.3 (2026-12-09)"
 
 # ---------------------------------------------------------------- 隐私：清洗出错信息
 
@@ -725,7 +725,7 @@ def round3_tests(ak, D1):
             spot = EXTRA.get("tx_spot_codes")
             if spot is None:
                 df = ak.stock_zh_a_spot_tx()
-                col = next(c for c in df.columns if "代码" in str(c))
+                col = "code" if "code" in df.columns else next(c for c in df.columns if "代码" in str(c))
                 spot = sorted(str(x) for x in df[col])
                 EXTRA["tx_spot_codes"] = spot
             allc = [c for c in spot if c[-6:][:1] in "036"]
@@ -750,8 +750,23 @@ def round3_tests(ak, D1):
             return {"rows": rows, "note": f"{ok}/{len(sample)} 只成功，平均每只 {per:.1f} 秒（含 0.5 秒间隔）；"
                                           f"全市场 {len(allc)} 只约 {per * len(allc) / 60:.0f} 分钟", "ok": ok > 0}
         return fn
-    record(G, "批量速度：20 只个股 2016 年起日线（腾讯）", "腾讯", "估算拉全市场历史要多久", bulk("腾讯"), timeout=600)
-    record(G, "批量速度：20 只个股 2016 年起日线（新浪）", "新浪", "估算拉全市场历史要多久", bulk("新浪"), timeout=600)
+    G14 = "14 第三轮补测"
+    record(G14, "批量速度：20 只个股 2016 年起日线（腾讯）", "腾讯", "估算拉全市场历史要多久", bulk("腾讯"), timeout=600)
+    record(G14, "批量速度：20 只个股 2016 年起日线（新浪）", "新浪", "估算拉全市场历史要多久", bulk("新浪"), timeout=600)
+
+    def sse_depth():
+        out, ok = [], 0
+        for d in ("20150708", "20160104", "20180102", "20190102", "20200102", "20220104"):
+            try:
+                df = ak.fund_etf_scale_sse(date=d)
+                n = 0 if df is None else len(df)
+                ok += n > 0
+                out.append(f"{d}：{n} 只")
+            except Exception as e:  # noqa: BLE001
+                out.append(f"{d}：无（{clean(type(e).__name__)}）")
+            time.sleep(0.8)
+        return {"rows": ok, "note": "；".join(out), "ok": ok > 0}
+    record(G14, "上交所 ETF 份额历史能查到多早", "上交所", "稳市资金回测（2015、2018 等年份）", sse_depth, timeout=200)
 
     def delisted():
         df = ak.stock_info_sh_delist(symbol="沪市")
