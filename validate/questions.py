@@ -38,6 +38,7 @@ PRE_REGISTERED = """## 过关标准（跑之前写定）
   和 3 个月（63 个交易日）内达到 15% 的比例。过关：至少一项不低于全部交易日基础比例的 1.5 倍，且随机检验不超过 5%。
 - **问题 3 底部**：市场底确认后（每段的第一天），中证全指 20、60 个交易日后上涨的比例。
   过关：两项都比全部交易日的基础比例高 15 个百分点以上，且随机检验不超过 5%。小盘底用中证 1000 同样检验。
+- **问题 5 稳市资金和政策底**：只做描述统计，不设过关标准（样本只有几次）。
 - **问题 4 相似情形**：情绪 × 赚钱效应 × 大势的组合，用 2016–2020 算出各组合之后 20 日的平均涨跌相对整体平均的偏离，
   对照 2021 至今同一组合的实际偏离。只比两段都至少有 20 天、8 段的组合。过关：至少三分之二的组合方向一致。
 """
@@ -200,6 +201,30 @@ def main():
         rep["q3_bottom"]["小盘底·60日后中证1000上涨"] = event_test(st["small_bottom"], (fwd(i1000, 60) > 0).where(fwd(i1000, 60).notna()), "diff")
     rep["q3_panic_days"] = int(st["P"].sum())
 
+    # 问题 5（描述统计）
+    q5 = {"policy_bottoms": []}
+    full_idx = st["index"]
+    mb_days = st.index[st["market_bottom"].astype(bool)]
+    for d in st.index[st["policy_bottom"].astype(bool)]:
+        i = st.index.get_loc(d)
+        nxt = [x for x in mb_days if x >= d]
+        gap = (st.index.get_loc(nxt[0]) - i) if nxt else None
+        w = full_idx.iloc[i: i + 61]
+        sd = bool(st["second_dip"].iloc[i: i + 61].any())
+        q5["policy_bottoms"].append({
+            "date": f"{d:%Y-%m-%d}", "days_to_market_bottom": gap, "second_dip": sd,
+            "max_drop_60d": round(float(w.min() / full_idx.iloc[i] - 1), 4),
+            "ret20": round(float(fwd(full_idx, 20).iloc[i]), 4) if pd.notna(fwd(full_idx, 20).iloc[i]) else None,
+            "ret60": round(float(fwd(full_idx, 60).iloc[i]), 4) if pd.notna(fwd(full_idx, 60).iloc[i]) else None})
+    up20 = (fwd(full_idx, 20) > 0).where(fwd(full_idx, 20).notna())
+    q5["prop_large"] = event_test(st["prop_large"], up20, "diff")
+    if i1000 is not None:
+        u1000 = (fwd(i1000, 20) > 0).where(fwd(i1000, 20).notna())
+        q5["prop_small"] = event_test(st["prop_small"], u1000, "diff")
+    dd20_5 = (dd20 <= -0.05).where(dd20.notna())
+    q5["T7"] = event_test(st["T7"], dd20_5, "ratio")
+    rep["q5"] = q5
+
     # 问题 4
     combo = st["emotion"].astype(str) + "·" + st["money"].astype(str) + "·" + st["background"].astype(str)
     r20 = fwd(ew, 20)
@@ -217,8 +242,8 @@ def main():
     rep["q4"] = {"eligible": len(rows), "agree_share": agree, "pass": bool(rows and agree >= 2 / 3), "rows": rows}
 
     # 报告
-    L = ["# 第 3 步检验结果（第一版：问题 1–4）", "", f"样本：{rep['sample']}，{rep['days']} 个交易日。"
-         "只有统计数字。规则按判定规则 v0.5；这一版还没有政策事件和稳市资金，所以顶部的 T5、T7 和政策底没算；顶部 T6 和底部“新主线”条件也还没接上主线结果。", "",
+    L = ["# 第 3 步检验结果（第一版：问题 1–5）", "", f"样本：{rep['sample']}，{rep['days']} 个交易日。"
+         "只有统计数字。规则按判定规则 v0.5。顶部 T6 和底部“新主线”条件还没接上主线结果；T7 只提示、不计入条数。", "",
          PRE_REGISTERED, "## 问题 1：情绪阶段", "",
          "出现频率：" + "，".join(f"{k} {v:.0%}" for k, v in freq.items()), ""]
 
@@ -260,6 +285,23 @@ def main():
     for k, v in {**rep["q3_top"], **rep["q3_bottom"]}.items():
         if v.get("dates"):
             L.append(f"- {k}：{', '.join(v['dates'][:40])}{' …' if len(v['dates']) > 40 else ''}")
+    q5 = rep["q5"]
+    L += ["", "## 问题 5：稳市资金和政策底（只作描述）", "",
+          "政策事件表是初版（data/manual/policy_events.csv），一部分事件的来源链接待补。稳市资金只用上交所 ETF 份额（深市没有历史），名称里能认出跟踪指数的才计入。", "",
+          "| 政策底日期 | 到市场底隔几天 | 60 天内二次探底 | 60 天内再跌最多 | 之后 20 日 | 之后 60 日 |", "|---|---|---|---|---|---|"]
+    for r in q5["policy_bottoms"]:
+        f = lambda x: "" if x is None else f"{x:+.1%}"
+        L.append(f"| {r['date']} | {r['days_to_market_bottom'] if r['days_to_market_bottom'] is not None else '没确认'} | "
+                 f"{'是' if r['second_dip'] else '否'} | {f(r['max_drop_60d'])} | {f(r['ret20'])} | {f(r['ret60'])} |")
+    for k, label in (("prop_large", "大盘托底（之后 20 日中证全指上涨）"), ("prop_small", "小盘托底（之后 20 日中证1000上涨）"),
+                     ("T7", "稳市资金疑似撤出（之后 20 日回撤 5%）")):
+        v = q5.get(k)
+        if v is None:
+            continue
+        if v.get("n", 0) == 0:
+            L.append(f"- {label}：样本内没出现过")
+        else:
+            L.append(f"- {label}：{v['n']} 段，命中 {v['hit']:.0%}，基础比例 {v['base']:.0%}；日期 {', '.join(v['dates'][:20])}")
     q4 = rep["q4"]
     L += ["", "## 问题 4：相似情形的统计稳不稳", "",
           f"两段都够样本的组合 {q4['eligible']} 个，方向一致的比例 "

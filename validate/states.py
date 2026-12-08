@@ -3,8 +3,8 @@
 输入：data/cache/market_daily.parquet、misc_index_csindex.parquet、misc_margin_*.parquet
 输出：data/cache/states_daily.parquet
 
-这一版还没有：主线（第 2 节，要申万成分，下一步做）、政策事件（第 8 节，表还在整理），
-所以顶部的 T5（监管降温）、T6（主线退潮）、T7（稳市资金撤出）和政策底先不算，结果里会写明。
+政策事件来自 data/manual/policy_events.csv（第 8 节，初版）；稳市资金来自上交所 ETF 份额（深市没有历史）。
+顶部 T6（主线退潮）和底部“新主线”条件这一版还没接上主线结果。
 """
 from __future__ import annotations
 
@@ -65,6 +65,34 @@ def read_margin() -> pd.DataFrame:
     m = m.pivot_table(index="date", columns="mkt", values=["bal", "buy"], aggfunc="last").ffill(limit=3)
     out = pd.DataFrame({"bal": m["bal"].sum(axis=1, min_count=2), "buy": m["buy"].sum(axis=1, min_count=2)})
     return out.dropna()
+
+
+def policy_events() -> pd.DataFrame:
+    p = ROOT / "data" / "manual" / "policy_events.csv"
+    if not p.exists():
+        return pd.DataFrame(columns=["date", "score", "cooling"])
+    e = pd.read_csv(p)
+    e["date"] = pd.to_datetime(e["date"])
+    return e
+
+
+def etf_groups(idx: pd.Series) -> pd.DataFrame:
+    """上交所宽基 ETF 份额按四组汇总（份额，单位份）。只用名称识别跟踪的指数。"""
+    p = CACHE / "misc_etf_sse_shares.parquet"
+    if not p.exists():
+        return pd.DataFrame(index=idx.index)
+    e = pd.read_parquet(p)
+    e["date"] = pd.to_datetime(e["统计日期"].astype(str), errors="coerce")
+    e["shares"] = pd.to_numeric(e["基金份额"], errors="coerce")
+    name = e["基金简称"].astype(str)
+    grp = np.select([name.str.contains("上证50|沪深300|300ETF|^50ETF|180ETF"),
+                     name.str.contains("中证500|500ETF"),
+                     name.str.contains("中证1000|1000ETF|中证2000|2000ETF"),
+                     name.str.contains("科创50|科创板50|创业板")], ["大盘", "中盘", "小盘", "成长"], "")
+    e["grp"] = grp
+    e = e[e["grp"] != ""].dropna(subset=["date", "shares"])
+    g = e.groupby(["date", "grp"])["shares"].sum().unstack()
+    return g.reindex(idx.index)
 
 
 def emotion(m: pd.DataFrame) -> pd.Series:
@@ -130,8 +158,8 @@ def market_state(idx: pd.Series, m: pd.DataFrame) -> pd.Series:
     return pd.Series(out, index=idx.index)
 
 
-def tops(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> pd.DataFrame:
-    """第 5 节波段顶部 T1–T4（T5–T7 这一版没有）。"""
+def tops(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, ev: pd.DataFrame | None = None) -> pd.DataFrame:
+    """第 5 节波段顶部 T1–T5（T6 主线退潮这一版没接上；T7 只提示不计数）。"""
     t = pd.DataFrame(index=idx.index)
     near = idx >= idx.rolling(60).max() * 0.97
     amt5 = m["amount"].reindex(idx.index).rolling(5).mean()
@@ -146,7 +174,15 @@ def tops(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> pd.DataFrame:
         t["T3"] = False
     ts = m["top5_share"].reindex(idx.index).rolling(5).mean()
     t["T4"] = ts >= ts.rolling(250, min_periods=120).quantile(0.9)
-    n = t[["T1", "T2", "T3", "T4"]].fillna(False).sum(axis=1)
+    t["T5"] = False
+    if ev is not None and len(ev):
+        cool = pd.Series(0, index=idx.index)
+        for d in ev.loc[ev["cooling"] == 1, "date"]:
+            pos = idx.index.searchsorted(d)
+            if pos < len(idx):
+                cool.iloc[pos: pos + 20] = 1
+        t["T5"] = cool.astype(bool)
+    n = t[["T1", "T2", "T3", "T4", "T5"]].fillna(False).sum(axis=1)
     # 过热背景：融资余额 / 流通市值 和 换手率（成交额 / 流通市值）都在 5 年 80% 分位以上（流通市值由个股算）
     hot = pd.Series(False, index=idx.index)
     if "float_mv" in m.columns and len(mg):
@@ -173,8 +209,9 @@ def tops(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> pd.DataFrame:
     return t
 
 
-def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series, i2000: pd.Series) -> pd.DataFrame:
-    """第 5 节波段底部：恐慌 P、确认 C、市场底、小盘底（政策底这一版没有）。"""
+def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series, i2000: pd.Series,
+            ev: pd.DataFrame | None = None, etf: pd.DataFrame | None = None) -> pd.DataFrame:
+    """第 5 节波段底部：恐慌 P、确认 C、政策底、市场底、小盘底、二次探底，以及稳市资金托底。"""
     b = pd.DataFrame(index=idx.index)
     dd = idx / idx.rolling(250, min_periods=60).max() - 1
     a20 = m["above20"].reindex(idx.index)
@@ -200,6 +237,49 @@ def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series,
         sm = (x1 > x1.rolling(60).mean()) & (x2 > x2.rolling(60).mean()) & (amt5 > amt20 * 1.2) & c2
     b["small_bottom"] = sm
     b["drawdown"] = dd
+
+    # 稳市资金：上交所 ETF 份额 5 日变化超过 2%，同时指数当天跌超 1% 或 5 天跌超 3%
+    r1, r5 = idx.pct_change(), idx.pct_change(5)
+    weak = (r1 < -0.01) | (r5 < -0.03)
+    for gname, col in (("大盘", "prop_large"), ("小盘", "prop_small")):
+        if etf is not None and gname in etf.columns:
+            sh = etf[gname]
+            b[col] = weak & (sh / sh.shift(5) - 1 > 0.02)
+        else:
+            b[col] = False
+    if etf is not None and "大盘" in etf.columns:
+        sh = etf["大盘"]
+        b["T7"] = (idx / idx.shift(20) - 1 > 0.10) & (sh / sh.shift(10) - 1 <= -0.05)
+    else:
+        b["T7"] = False
+
+    # 政策底：恐慌 P 之后 60 个交易日内，第一次 +2 政策事件、稳市资金公开增持或托底成立；60 天内不重复认定
+    plus2 = pd.Series(False, index=idx.index)
+    if ev is not None and len(ev):
+        for d in ev.loc[ev["score"] >= 2, "date"]:
+            pos = idx.index.searchsorted(d)
+            if pos < len(idx):
+                plus2.iloc[pos] = True
+    trigger = plus2 | b["prop_large"] | b["prop_small"]
+    p_recent = b["P"].rolling(60, min_periods=1).max().astype(bool)
+    pol = pd.Series(False, index=idx.index)
+    pre_low = pd.Series(np.nan, index=idx.index)
+    second = pd.Series(False, index=idx.index)
+    last = -10**9
+    vals = idx.values
+    for i in range(len(idx)):
+        if trigger.iloc[i] and p_recent.iloc[i] and i - last >= 60:
+            pol.iloc[i] = True
+            last = i
+            low = vals[max(0, i - 20): i + 1].min()
+            pre_low.iloc[i: i + 60] = low
+    second = idx < pre_low
+    b["policy_bottom"] = pol
+    b["policy_pre_low"] = pre_low
+    b["second_dip"] = second
+    stage = np.where(b["market_bottom"], "市场底确认",
+                     np.where(pre_low.notna(), "政策底已现", np.where(p_recent, "恐慌已现", "未见底")))
+    b["bottom_stage"] = stage
     return b
 
 
@@ -214,7 +294,9 @@ def main():
     st["money"] = money_effect(mm)
     st["background"] = background(idx, mm)
     st["market_state"] = market_state(idx, mm)
-    st = st.join(tops(idx, mm, mg)).join(bottoms(idx, mm, mg, read_index("000852"), read_index("932000")))
+    ev = policy_events()
+    etf = etf_groups(idx)
+    st = st.join(tops(idx, mm, mg, ev)).join(bottoms(idx, mm, mg, read_index("000852"), read_index("932000"), ev, etf))
     st["index"] = idx
     st["ew_index"] = mm["ew_index"]
     st.to_parquet(CACHE / "states_daily.parquet")
