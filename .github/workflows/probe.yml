@@ -37,7 +37,11 @@ jobs:
         if: env.TUSHARE_TOKEN != ''
         run: pip install tushare
       - name: Probe
-        run: python probe/data_probe.py --env github-actions
+        # probe/only.txt 存在时只跑里面列的组（例如 2,9,12,13），省时间；删掉这个文件就全跑
+        run: |
+          ONLY=""
+          if [ -f probe/only.txt ]; then ONLY="--only $(tr -d ' \n' < probe/only.txt)"; fi
+          python probe/data_probe.py --env github-actions $ONLY
       - name: Privacy check
         run: python tools/privacy_check.py results/probe
       - name: Commit results

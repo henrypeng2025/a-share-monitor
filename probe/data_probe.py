@@ -37,7 +37,7 @@ import pandas as pd
 
 CALL_TIMEOUT = 120          # 单项测试最长等待秒数
 PAUSE = 0.6                 # 两项测试之间停一下，避免被网站当成抓取
-VERSION = "probe-1.1 (2026-12-09)"
+VERSION = "probe-1.2 (2026-12-09)"
 
 # ---------------------------------------------------------------- 隐私：清洗出错信息
 
@@ -123,11 +123,14 @@ def bj_now() -> dt.datetime:
 
 RESULTS: list[dict] = []
 EXTRA: dict = {}
+ONLY: set[str] = set()      # 只跑这些组（组名开头的编号）；空 = 全跑
 
 
 def record(group, name, source, purpose, fn, *, quick=True, timeout=CALL_TIMEOUT):
     """fn() 返回 DataFrame，或 dict(rows=, first=, last=, note=, ok=)。"""
     if ARGS.quick and not quick:
+        return None
+    if ONLY and group.split(" ")[0] not in ONLY:
         return None
     i = len(RESULTS) + 1
     print(f"[{i:02d}] {group} · {name} …", end=" ", flush=True)
@@ -534,10 +537,251 @@ def alt_tests(ak, D1, D2):
     record(G, "东方财富等 60 秒后再试一次（个股日线）", "东方财富", "分辨是被限流还是被封", em_retry, timeout=200)
 
 
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/124.0 Safari/537.36"}
+
+
+def round3_tests(ak, D1):
+    """第三轮：离岸人民币、上交所 ETF 份额公布时滞、同花顺概念历史、全市场批量下载、退市股历史。"""
+    import requests
+    G = "13 第三轮"
+    today = bj_now().strftime("%Y%m%d")
+
+    # ---- 离岸人民币：Yahoo 换代码、新浪外汇；在岸人民币作后备
+    def yahoo_one(t):
+        def fn():
+            import yfinance as yf
+            df = yf.Ticker(t).history(period="max", interval="1d", auto_adjust=False)
+            if df is None or not len(df):
+                return {"ok": False, "note": f"{t}：空"}
+            return {"rows": len(df), "first": f"{df.index.min():%Y-%m-%d}", "last": f"{df.index.max():%Y-%m-%d}"}
+        return fn
+    record(G, "离岸人民币 USDCNH=X（Yahoo）", "Yahoo", "离岸人民币：方案一", yahoo_one("USDCNH=X"), timeout=120)
+    record(G, "在岸人民币 CNY=X（Yahoo）", "Yahoo", "人民币汇率：后备", yahoo_one("CNY=X"), timeout=120)
+
+    def sina_fx(sym):
+        def fn():
+            url = (f"https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20_{sym}=/"
+                   f"NewForexService.getDayKLine?symbol={sym}")
+            r = requests.get(url, headers={**UA, "Referer": "https://finance.sina.com.cn/"}, timeout=30)
+            dates = re.findall(r"\d{4}-\d{2}-\d{2}", r.text)
+            if not dates:
+                return {"ok": False, "note": f"HTTP {r.status_code}，{len(r.text)} 字节，没有找到日期"}
+            return {"rows": len(dates), "first": min(dates), "last": max(dates)}
+        return fn
+    record(G, "离岸人民币 fx_susdcnh 日线（新浪外汇）", "新浪", "离岸人民币：方案二", sina_fx("fx_susdcnh"))
+
+    def fred(series):
+        def fn():
+            r = requests.get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}", headers=UA, timeout=60)
+            lines = [x for x in r.text.splitlines()[1:] if x and not x.endswith(",.") and not x.endswith(",")]
+            if not lines:
+                return {"ok": False, "note": f"HTTP {r.status_code}"}
+            return {"rows": len(lines), "first": lines[0][:10], "last": lines[-1][:10]}
+        return fn
+    record(G, "在岸人民币 DEXCHUS（美联储 FRED）", "FRED", "人民币汇率回测：后备", fred("DEXCHUS"))
+    record(G, "人民币外汇即期报价（外汇交易中心）", "外汇交易中心", "在岸人民币：每天的后备", ak.fx_spot_quote)
+
+    # ---- 上交所 ETF 份额：往前查 8 个交易日，看晚几天公布；再看不带日期时给的是哪天
+    try:
+        cal = run_with_timeout(ak.calendar_trade_date_hist_sina, 60)
+        days = [d.strftime("%Y%m%d") for d in sorted(pd.to_datetime(cal["trade_date"]).dt.date) if d.strftime("%Y%m%d") <= D1][-8:]
+    except Exception:
+        days = []
+
+    def sse_lag():
+        got, miss = [], []
+        for d in reversed(days):
+            try:
+                df = ak.fund_etf_scale_sse(date=d)
+                (got if df is not None and len(df) else miss).append(d)
+            except Exception:
+                miss.append(d)
+            time.sleep(0.8)
+        latest_ok = got[0] if got else None
+        lag = days[::-1].index(latest_ok) if latest_ok else None
+        EXTRA["sse_etf_latest"] = latest_ok
+        note = (f"最近 {len(days)} 个交易日里有数据的：{', '.join(sorted(got)) or '无'}；没有的：{', '.join(sorted(miss)) or '无'}。"
+                + (f"最新一天是 {latest_ok}，比最近交易日晚 {lag} 个交易日" if latest_ok else ""))
+        return {"rows": len(got), "note": note, "ok": bool(got)}
+    record(G, "上交所 ETF 份额公布时滞（最近 8 个交易日）", "上交所", "稳市资金能否每天更新", sse_lag, timeout=200)
+
+    def sse_latest():
+        params = {"isPagination": "true", "pageHelp.pageSize": "50", "pageHelp.pageNo": "1", "pageHelp.beginPage": "1",
+                  "pageHelp.cacheSize": "1", "pageHelp.endPage": "1", "sqlId": "COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L"}
+        r = requests.get("https://query.sse.com.cn/commonQuery.do", params=params,
+                         headers={**UA, "Referer": "https://www.sse.com.cn/"}, timeout=30)
+        res = r.json().get("result") or []
+        ds = sorted({str(x.get("STAT_DATE", ""))[:10] for x in res if x.get("STAT_DATE")})
+        return {"rows": len(res), "note": f"不带日期时返回的统计日期：{', '.join(ds) or '无'}", "ok": bool(res)}
+    record(G, "上交所 ETF 份额（不带日期，取最新）", "上交所", "稳市资金能否每天更新", sse_latest)
+
+    # 腾讯行情里 ETF 的总市值 ÷ 价格 = 份额，作为每天份额的后备
+    def tx_etf():
+        codes = ["sh510300", "sh510050", "sh512100", "sz159919", "sz159845", "sh588000"]
+        r = requests.get("https://qt.gtimg.cn/q=" + ",".join(codes), headers=UA, timeout=20)
+        r.encoding = "gbk"
+        out = []
+        for line in r.text.split(";"):
+            if "~" not in line:
+                continue
+            f = line.split('"')[1].split("~") if '"' in line else []
+            if len(f) < 74:
+                out.append(f"字段只有 {len(f)} 个")
+                continue
+            try:
+                price, mv = float(f[3]), float(f[45] or 0)
+                shares = mv * 1e8 / price if price else 0
+                out.append(f"{f[2]}：价格 {price}，总市值 {mv} 亿，推算份额 {shares / 1e8:.2f} 亿份；字段72/73 = {f[72]}/{f[73]}")
+            except Exception as e:  # noqa: BLE001
+                out.append(f"{f[2]}：解析失败 {type(e).__name__}")
+        return {"rows": len(out), "note": "；".join(out), "ok": bool(out)}
+    record(G, "腾讯行情推算 ETF 份额（6 只）", "腾讯", "稳市资金：每天份额的后备", tx_etf)
+
+    def sse_510300():
+        d = EXTRA.get("sse_etf_latest")
+        if not d:
+            return {"ok": False, "note": "上交所没有取到最近的份额，无法对照"}
+        df = ak.fund_etf_scale_sse(date=d)
+        row = df[df["基金代码"].astype(str) == "510300"]
+        if not len(row):
+            return {"ok": False, "note": "没有 510300"}
+        return {"rows": 1, "note": f"{d} 上交所公布 510300 份额 {float(row['基金份额'].iloc[0]) / 1e8:.2f} 亿份（和上一项对照）"}
+    record(G, "上交所公布的 510300 份额（对照）", "上交所", "检验腾讯推算的份额准不准", sse_510300)
+
+    # ---- 同花顺概念：抽 20 个，看历史从哪年开始
+    def ths_history():
+        from bs4 import BeautifulSoup
+        from akshare.stock.board import stock_board_concept_ths as m
+        code_map = m._get_stock_board_concept_name_ths()
+        names = list(code_map)
+        wish = ["人工智能", "芯片概念", "锂电池", "机器人概念", "华为概念", "国企改革", "光伏概念", "新能源汽车", "军工", "低空经济"]
+        picks = [n for n in wish if n in code_map]
+        step = max(1, len(names) // 12)
+        picks += [n for n in names[::step] if n not in picks]
+        picks = picks[:20]
+        js = m.py_mini_racer.MiniRacer()
+        js.eval(m._get_file_content_ths("ths.js"))
+        v = js.call("v")
+        firsts, keys_seen, fails = [], set(), 0
+        for n in picks:
+            try:
+                r = requests.get(f"https://q.10jqka.com.cn/gn/detail/code/{code_map[n]}/", headers=UA, timeout=30)
+                inner = BeautifulSoup(r.text, "lxml").find("input", attrs={"id": "clid"})["value"]
+                h = {**UA, "Referer": "http://q.10jqka.com.cn", "Cookie": f"v={v}"}
+                r = requests.get(f"https://d.10jqka.com.cn/v4/line/bk_{inner}/01/last.js", headers=h, timeout=30)
+                t = r.text
+                obj = json.loads(t[t.find("{"): t.rfind("}") + 1])
+                keys_seen.update(obj.keys())
+                start = str(obj.get("start") or "")
+                if not re.fullmatch(r"\d{8}", start):
+                    start = ""
+                    for y in range(2005, bj_now().year + 1):          # 没有 start 字段时逐年找第一年
+                        r = requests.get(f"https://d.10jqka.com.cn/v4/line/bk_{inner}/01/{y}.js", headers=h, timeout=30)
+                        m2 = re.search(r'"data":"(\d{8})', r.text)
+                        if m2:
+                            start = m2.group(1)
+                            break
+                        time.sleep(0.3)
+                if start:
+                    firsts.append((n, f"{start[:4]}-{start[4:6]}-{start[6:]}"))
+                else:
+                    fails += 1
+            except Exception:
+                fails += 1
+            time.sleep(0.8)
+        EXTRA["ths_concept_first_dates"] = firsts
+        EXTRA["ths_last_js_keys"] = sorted(keys_seen)
+        if not firsts:
+            return {"ok": False, "note": f"{len(picks)} 个都没取到"}
+        ys = sorted(int(f[:4]) for _, f in firsts)
+        share = lambda y: sum(1 for x in ys if x < y) / len(ys)
+        note = (f"共 {len(names)} 个概念，抽查 {len(picks)} 个，成功 {len(firsts)} 个；历史始于 2016 年以前的占 {share(2016):.0%}，"
+                f"2019 年以前 {share(2019):.0%}，2021 年以前 {share(2021):.0%}；起始年份中位数 {ys[len(ys) // 2]}。"
+                + "；".join(f"{n} {f}" for n, f in sorted(firsts, key=lambda x: x[1])))
+        return {"rows": len(firsts), "first": min(f for _, f in firsts), "note": note}
+    record(G, "同花顺概念板块历史长度（抽查 20 个）", "同花顺", "主线回测能回溯多远", ths_history, timeout=900)
+
+    def ths_members():
+        from bs4 import BeautifulSoup
+        from akshare.stock.board import stock_board_concept_ths as m
+        code_map = m._get_stock_board_concept_name_ths()
+        n = "人工智能" if "人工智能" in code_map else next(iter(code_map))
+        js = m.py_mini_racer.MiniRacer()
+        js.eval(m._get_file_content_ths("ths.js"))
+        h = {**UA, "Referer": "http://q.10jqka.com.cn", "Cookie": f"v={js.call('v')}"}
+        r = requests.get(f"https://q.10jqka.com.cn/gn/detail/field/264648/order/desc/page/1/ajax/1/code/{code_map[n]}",
+                         headers=h, timeout=30)
+        soup = BeautifulSoup(r.text, "lxml")
+        rows = soup.find_all("tr")
+        pageinfo = soup.find("span", attrs={"class": "page_info"})
+        return {"rows": max(0, len(rows) - 1), "note": f"{n} 第 1 页 {max(0, len(rows) - 1)} 只；页码 {pageinfo.text if pageinfo else '无'}",
+                "ok": len(rows) > 1}
+    record(G, "同花顺概念当前成分股（第 1 页）", "同花顺", "每天的题材标签", ths_members, timeout=200)
+
+    # ---- 全市场批量下载速度（新浪、腾讯）、退市股历史、更早的指数
+    def bulk(src):
+        def fn():
+            spot = EXTRA.get("tx_spot_codes")
+            if spot is None:
+                df = ak.stock_zh_a_spot_tx()
+                col = next(c for c in df.columns if "代码" in str(c))
+                spot = sorted(str(x) for x in df[col])
+                EXTRA["tx_spot_codes"] = spot
+            allc = [c for c in spot if c[-6:][:1] in "036"]
+            sample = allc[:: max(1, len(allc) // 20)][:20]
+            ok, rows, t0 = 0, 0, time.time()
+            for c in sample:
+                c6 = c[-6:]
+                sym = ("sh" if c6[0] == "6" else "sz") + c6
+                try:
+                    if src == "腾讯":
+                        df = ak.stock_zh_a_hist_tx(symbol=sym, start_date="20160101", end_date=today)
+                    else:
+                        df = ak.stock_zh_a_hist_sina(symbol=sym, start_date="20160101", end_date=today)
+                    if df is not None and len(df):
+                        ok += 1
+                        rows += len(df)
+                except Exception:
+                    pass
+                time.sleep(0.5)
+            per = (time.time() - t0) / max(1, len(sample))
+            EXTRA[f"bulk_{src}"] = {"ok": ok, "tried": len(sample), "sec_per_stock": round(per, 2), "n_all": len(allc)}
+            return {"rows": rows, "note": f"{ok}/{len(sample)} 只成功，平均每只 {per:.1f} 秒（含 0.5 秒间隔）；"
+                                          f"全市场 {len(allc)} 只约 {per * len(allc) / 60:.0f} 分钟", "ok": ok > 0}
+        return fn
+    record(G, "批量速度：20 只个股 2016 年起日线（腾讯）", "腾讯", "估算拉全市场历史要多久", bulk("腾讯"), timeout=600)
+    record(G, "批量速度：20 只个股 2016 年起日线（新浪）", "新浪", "估算拉全市场历史要多久", bulk("新浪"), timeout=600)
+
+    def delisted():
+        df = ak.stock_info_sh_delist(symbol="沪市")
+        col = next(c for c in df.columns if "代码" in str(c))
+        codes = [str(x).zfill(6) for x in df[col]][:3]
+        out, ok = [], 0
+        for c in codes:
+            for src, fn in (("腾讯", lambda c=c: ak.stock_zh_a_hist_tx(symbol="sh" + c, start_date="20050101", end_date=today)),
+                            ("新浪", lambda c=c: ak.stock_zh_a_hist_sina(symbol="sh" + c, start_date="20050101", end_date=today))):
+                try:
+                    d = fn()
+                    a, b = date_range(d)
+                    out.append(f"{c}（{src}）：{a} 至 {b}" if a else f"{c}（{src}）：空")
+                    ok += bool(a)
+                except Exception as e:  # noqa: BLE001
+                    out.append(f"{c}（{src}）：失败 {clean(type(e).__name__)}")
+                time.sleep(0.5)
+        return {"rows": ok, "note": "；".join(out), "ok": ok > 0}
+    record(G, "已退市股票的历史日线（抽 3 只）", "腾讯/新浪", "回测含退市股、避免幸存者偏差", delisted, timeout=300)
+
+    record(G, "中证全指 000985（中证指数官网，2005 年起）", "中证指数公司", "中证全指 2012 年以前的历史",
+           lambda: ak.index_hist_csindex(symbol="000985", start_date="20050101", end_date=today))
+
+
 def tushare_tests(D1):
     G = "10 Tushare（需要令牌）"
     token = os.environ.get("TUSHARE_TOKEN", "").strip()
     if not token:
+        if ONLY and "10" not in ONLY:
+            return
         RESULTS.append({"group": G, "name": "Tushare Pro", "source": "Tushare", "purpose": "付费备选",
                         "status": "skipped", "note": "没有设置令牌，跳过。是否购买等数据测试后再定。"})
         return
@@ -611,7 +855,8 @@ def write_outputs(out_dir: Path, env: str, started: dt.datetime, versions: dict)
             "finished_beijing": bj_now().strftime("%Y-%m-%d %H:%M"), "probe": VERSION, **versions,
             "recent_trading_day": EXTRA.get("recent_trading_day"), "prev_trading_day": EXTRA.get("prev_trading_day"),
             "calendar_source": EXTRA.get("calendar_source")}
-    extra = {k: v for k, v in EXTRA.items() if k in ("bulk_em", "concept_first_dates", "sw2_count")}
+    extra = {k: v for k, v in EXTRA.items() if k in ("bulk_em", "concept_first_dates", "sw2_count", "bulk_腾讯", "bulk_新浪",
+                                                     "ths_concept_first_dates", "ths_last_js_keys", "sse_etf_latest")}
     bsx = EXTRA.get("baostock")
     if isinstance(bsx, dict):
         extra["baostock"] = {k: v for k, v in bsx.items() if k in ("day", "basic", "basic_delisted", "all_2016", "note")}
@@ -653,7 +898,9 @@ def main():
     ap.add_argument("--env", default=None)
     ap.add_argument("--out", default=None)
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--only", default="", help="只跑这些组，逗号分隔的组号，例如 2,9,13")
     ARGS = ap.parse_args()
+    ONLY.update(x.strip() for x in ARGS.only.split(",") if x.strip())
     env = ARGS.env or ("github-actions" if os.environ.get("GITHUB_ACTIONS") == "true"
                        else "windows-pc" if os.name == "nt" else "other")
     out = Path(ARGS.out) if ARGS.out else Path(__file__).resolve().parents[1] / "results" / "probe"
@@ -679,6 +926,11 @@ def main():
                   EXTRA.get("prev_trading_day") or started.strftime("%Y%m%d"))
     except Exception as e:  # noqa: BLE001
         RESULTS.append({"group": "12 替代来源（第二轮加测）", "name": "加测中途出错", "source": "", "purpose": "",
+                        "status": "fail", "error": clean(f"{type(e).__name__}: {e}")})
+    try:
+        round3_tests(ak, EXTRA.get("recent_trading_day") or started.strftime("%Y%m%d"))
+    except Exception as e:  # noqa: BLE001
+        RESULTS.append({"group": "13 第三轮", "name": "第三轮中途出错", "source": "", "purpose": "",
                         "status": "fail", "error": clean(f"{type(e).__name__}: {e}")})
     try:
         tushare_tests(EXTRA.get("recent_trading_day") or started.strftime("%Y%m%d"))
