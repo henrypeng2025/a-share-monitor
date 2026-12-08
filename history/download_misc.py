@@ -101,6 +101,25 @@ def part_margin(ak, fails):
         time.sleep(1)
     if parts:
         out["margin_sh_sse"] = pd.concat(parts, ignore_index=True).drop_duplicates()
+    # 深市：金十的数据更新慢，最后一天之后用深交所逐日补
+    try:
+        last = pd.to_datetime(out["margin_sz_jin10"]["日期"]).max() if "margin_sz_jin10" in out else pd.Timestamp("2026-01-01")
+        cal = retry(ak.calendar_trade_date_hist_sina)
+        days = [d.strftime("%Y%m%d") for d in pd.to_datetime(cal["trade_date"]) if last < d <= pd.Timestamp(TODAY)]
+        rows = []
+        for d in days:
+            try:
+                x = ak.stock_margin_szse(date=d)
+                if x is not None and len(x):
+                    x.insert(0, "日期", d)
+                    rows.append(x)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.5)
+        if rows:
+            out["margin_sz_szse"] = pd.concat(rows, ignore_index=True)
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"深交所两融逐日补：{clean(e)}")
     return out
 
 
@@ -125,6 +144,25 @@ def part_fx(ak, fails):
         out["cny_yahoo"] = df[["Date", "Open", "High", "Low", "Close"]]
     except Exception as e:  # noqa: BLE001
         fails.append(f"Yahoo 在岸人民币：{clean(e)}")
+    # 回购定盘利率（FR007、FDR007 等）：查询接口一次只给近 3 年，更早的按月取
+    try:
+        months = pd.date_range("2014-12-01", "2024-01-01", freq="MS")
+        rows = []
+        for a in months:
+            b = min(a + pd.offsets.MonthEnd(0), pd.Timestamp("2024-01-31"))
+            try:
+                x = ak.interest_rate_repo_hist_cm(start_date=a.strftime("%Y%m%d"), end_date=b.strftime("%Y%m%d"))
+                if x is not None and len(x):
+                    rows.append(x)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.6)
+        if rows:
+            out["repo_fixing_old"] = pd.concat(rows, ignore_index=True)
+        else:
+            fails.append("回购定盘利率 2014–2023：一个月也没取到")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"回购定盘利率 2014–2023：{clean(e)}")
     for name, fn in (("repo_fixing", lambda: ak.interest_rate_repo_query_cm(symbol="回购定盘利率")),
                      ("shibor_jin10", ak.interest_rate_shibor_js),
                      ("cny_central_parity", ak.fx_central_parity_safe)):

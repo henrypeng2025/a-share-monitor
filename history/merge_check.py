@@ -74,24 +74,28 @@ def main():
         med = per_day.rolling(41, center=True, min_periods=10).median()
         dips = per_day[per_day < 0.9 * med]
         rep["dip_days"] = {f"{d:%Y-%m-%d}": int(v) for d, v in dips.items()}
-        lines += [f"- 只数突然变少的日子：{len(dips)} 天"
+        lines += [f"- 只数突然变少的日子（停牌潮或数据缺失；2015 年 7 月初的千股停牌属于前者）：{len(dips)} 天"
                   f"{'（' + ', '.join(f'{d:%Y-%m-%d} {v} 只' for d, v in list(dips.items())[:15]) + '）' if len(dips) else ''}", ""]
 
-        # 前收盘价
+        # 前收盘价：新浪没有，用后复权因子推出除权后的前收盘价 = 上一日收盘 × 上一日因子 ÷ 当日因子
         g = df.groupby("code", sort=False)
         prev_close = g["close"].shift(1)
-        has_prev = df["prevclose"].notna() & prev_close.notna() & (df["prevclose"] > 0)
-        diff = (df.loc[has_prev, "prevclose"] / prev_close[has_prev] - 1).abs() > 0.005
-        rep["prevclose_missing_share"] = float(df["prevclose"].isna().mean())
-        rep["prevclose_differs_share"] = float(diff.mean()) if has_prev.any() else None
-        lines += ["## 前收盘价与异常涨跌", "",
-                  f"- 前收盘价缺失：{rep['prevclose_missing_share']:.2%}（腾讯来源和每只股票第一天没有）",
-                  f"- 前收盘价和上一日收盘不同（除权日）：{(rep['prevclose_differs_share'] or 0):.2%}"]
-        base = df["prevclose"].where(df["prevclose"] > 0, prev_close)
-        ret = df["close"] / base - 1
+        fac = df["hfq_factor"] if "hfq_factor" in df.columns else pd.Series(float("nan"), index=df.index)
+        prev_fac = fac.groupby(df["code"]).shift(1)
+        derived = prev_close * prev_fac / fac
+        if "prevclose" not in df.columns:
+            df["prevclose"] = float("nan")
+        df["prevclose"] = df["prevclose"].where(df["prevclose"] > 0, derived)
+        df["prevclose"] = df["prevclose"].fillna(prev_close)            # 没有因子时退回上一日收盘
+        exday = (prev_fac.notna() & fac.notna() & ((prev_fac / fac - 1).abs() > 1e-6))
+        rep["factor_missing_share"] = float(fac.isna().mean())
+        rep["exright_share"] = float(exday.mean())
+        lines += ["## 复权与异常涨跌", "",
+                  f"- 没有复权因子的行：{rep['factor_missing_share']:.2%}（这些行的收益率在除权日会有误差）",
+                  f"- 除权除息日占比：{rep['exright_share']:.2%}（正常约 1–2%）"]
+        ret = df["close"] / df["prevclose"] - 1
         first_day = g.cumcount() == 0
-        wild = ret.abs() > 0.21
-        wild &= ~first_day
+        wild = (ret.abs() > 0.21) & ~first_day
         rep["wild_rows"] = int(wild.sum())
         lines += [f"- 单日涨跌超过 ±21% 的行（每只股票第一天除外）：{rep['wild_rows']} 行"
                   "（科创板、创业板新股上市前 5 天不设涨跌幅，会有一些；数量多则说明有脏数据）", ""]

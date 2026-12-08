@@ -121,6 +121,17 @@ def fetch_sina(sym: str) -> pd.DataFrame | None:
         pass
     if "float_shares" not in df.columns:
         df["float_shares"] = float("nan")
+    # 后复权因子：新浪日线里没有前收盘价，用复权因子算收益率和除权后的前收盘价（第 3 步计算时用）
+    try:
+        import akshare as ak
+        f = ak.stock_zh_a_hist_sina(symbol=sym, adjust="hfq-factor")
+        f["date"] = pd.to_datetime(f["date"], errors="coerce")
+        f["hfq_factor"] = pd.to_numeric(f["hfq_factor"], errors="coerce")
+        f = f.dropna().sort_values("date")[["date", "hfq_factor"]]
+        df = pd.merge_asof(df.sort_values("date"), f, on="date", direction="backward")
+        df["hfq_factor"] = df["hfq_factor"].bfill()
+    except Exception:  # noqa: BLE001
+        df["hfq_factor"] = float("nan")
     df["src"] = "sina"
     return df
 
@@ -139,8 +150,9 @@ def fetch_tx(sym: str) -> pd.DataFrame | None:
     df = df.sort_values("date")
     df["prevclose"] = df["close"].shift(1)
     df["float_shares"] = float("nan")
+    df["hfq_factor"] = float("nan")
     df["src"] = "tx"
-    cols = ["date", "open", "high", "low", "close", "prevclose", "volume", "amount", "float_shares", "src"]
+    cols = ["date", "open", "high", "low", "close", "prevclose", "volume", "amount", "float_shares", "hfq_factor", "src"]
     return df[[c for c in cols if c in df.columns]]
 
 
