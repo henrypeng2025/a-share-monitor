@@ -77,22 +77,34 @@ def policy_events() -> pd.DataFrame:
 
 
 def etf_groups(idx: pd.Series) -> pd.DataFrame:
-    """上交所宽基 ETF 份额按四组汇总（份额，单位份）。只用名称识别跟踪的指数。"""
+    """上交所宽基 ETF 按四组算净申购比例：只比较前后两天都存在的基金（新基金上市、清盘不算申购赎回），
+    比例 = 份额变化之和 ÷ 起点份额之和。返回列：大盘_5、大盘_10、小盘_5 等。"""
     p = CACHE / "misc_etf_sse_shares.parquet"
     if not p.exists():
         return pd.DataFrame(index=idx.index)
     e = pd.read_parquet(p)
     e["date"] = pd.to_datetime(e["统计日期"].astype(str), errors="coerce")
     e["shares"] = pd.to_numeric(e["基金份额"], errors="coerce")
+    e["code"] = e["基金代码"].astype(str)
     name = e["基金简称"].astype(str)
-    grp = np.select([name.str.contains("上证50|沪深300|300ETF|^50ETF|180ETF"),
-                     name.str.contains("中证500|500ETF"),
-                     name.str.contains("中证1000|1000ETF|中证2000|2000ETF"),
-                     name.str.contains("科创50|科创板50|创业板")], ["大盘", "中盘", "小盘", "成长"], "")
-    e["grp"] = grp
+    e["grp"] = np.select([name.str.contains("上证50|沪深300|300ETF|^50ETF|180ETF"),
+                          name.str.contains("中证500|500ETF"),
+                          name.str.contains("中证1000|1000ETF|中证2000|2000ETF"),
+                          name.str.contains("科创50|科创板50|创业板")], ["大盘", "中盘", "小盘", "成长"], "")
     e = e[e["grp"] != ""].dropna(subset=["date", "shares"])
-    g = e.groupby(["date", "grp"])["shares"].sum().unstack()
-    return g.reindex(idx.index)
+    grp_of = e.sort_values("date").groupby("code")["grp"].last()
+    S = e.pivot_table(index="date", columns="code", values="shares", aggfunc="last").sort_index()
+    out = pd.DataFrame(index=S.index)
+    for k in (5, 10):
+        prev = S.shift(k)
+        both = S.notna() & prev.notna()
+        delta = (S - prev).where(both)
+        base = prev.where(both)
+        for g in ("大盘", "中盘", "小盘", "成长"):
+            cols = [c for c in S.columns if grp_of.get(c) == g]
+            if cols:
+                out[f"{g}_{k}"] = delta[cols].sum(axis=1, min_count=1) / base[cols].sum(axis=1, min_count=1)
+    return out.reindex(idx.index)
 
 
 def emotion(m: pd.DataFrame) -> pd.Series:
@@ -242,14 +254,12 @@ def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series,
     r1, r5 = idx.pct_change(), idx.pct_change(5)
     weak = (r1 < -0.01) | (r5 < -0.03)
     for gname, col in (("大盘", "prop_large"), ("小盘", "prop_small")):
-        if etf is not None and gname in etf.columns:
-            sh = etf[gname]
-            b[col] = weak & (sh / sh.shift(5) - 1 > 0.02)
+        if etf is not None and f"{gname}_5" in etf.columns:
+            b[col] = weak & (etf[f"{gname}_5"] > 0.02)
         else:
             b[col] = False
-    if etf is not None and "大盘" in etf.columns:
-        sh = etf["大盘"]
-        b["T7"] = (idx / idx.shift(20) - 1 > 0.10) & (sh / sh.shift(10) - 1 <= -0.05)
+    if etf is not None and "大盘_10" in etf.columns:
+        b["T7"] = (idx / idx.shift(20) - 1 > 0.10) & (etf["大盘_10"] <= -0.05)
     else:
         b["T7"] = False
 
