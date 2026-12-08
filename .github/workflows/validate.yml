@@ -30,6 +30,7 @@ jobs:
           fail-on-cache-miss: true
       - run: python validate/panel.py
       - run: python validate/states.py
+      - run: python validate/mainline.py
       - run: python validate/questions.py
       - name: Privacy check
         run: python tools/privacy_check.py results/validation

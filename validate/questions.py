@@ -31,6 +31,9 @@ PRE_REGISTERED = """## 过关标准（跑之前写定）
   ② 把阶段序列随机错开 1000 次，最好与最差阶段的差距能做到同样大或更大的，不超过 5%。
   10、20 日只作参考。各阶段出现频率先报告：任何一个阶段低于 5% 或高于 40%，说明阈值要按频率调整（只看频率、不看涨跌）。
 - **问题 1 赚钱效应**：同样的两条，主检验看之后 20 个交易日（赚钱效应是波段工具）；5、10 日只作参考。
+- **问题 2 主线**（申万二级行业；同花顺概念没有成分股，不检验）：主线在“主升”阶段时，该行业之后 10 个交易日相对全市场等权的超额平均为正；
+  在“退潮”阶段时平均为负。过关要同时满足：① 两段历史里方向都对；② 每天在全部行业里随机抽同样多个行业当作“主升”（或“退潮”），
+  抽 1000 次，平均超额能做到同样好（退潮：同样差）的不超过 5%。启动、分歧、二波只报告不判定。
 - **问题 3 顶部**：顶部信号出现后（每段信号的第一天），中证全指 20 个交易日内最大回撤达到 10% 的比例，
   和 3 个月（63 个交易日）内达到 15% 的比例。过关：至少一项不低于全部交易日基础比例的 1.5 倍，且随机检验不超过 5%。
 - **问题 3 底部**：市场底确认后（每段的第一天），中证全指 20、60 个交易日后上涨的比例。
@@ -120,6 +123,43 @@ def event_test(flag: pd.Series, outcome: pd.Series, kind: str) -> dict:
             "dates": [f"{d:%Y-%m-%d}" for d in df.index[first]]}
 
 
+def q2_test() -> dict:
+    p = CACHE / "mainline_daily.parquet"
+    if not p.exists():
+        return {"note": "主线数据没有生成"}
+    ind = pd.read_parquet(p, columns=["date", "l2", "is_main", "stage", "ex10"])
+    ind = ind[(ind["date"] >= MAIN0) & ind["ex10"].notna()]
+    res = {}
+    by_date = {d: g for d, g in ind.groupby("date")}
+    for stage, sign in (("主升", 1), ("退潮", -1), ("启动", 1), ("二波", 1), ("分歧", 0)):
+        sel = ind[ind["is_main"].fillna(False) & (ind["stage"] == stage)]
+        if not len(sel):
+            res[stage] = {"n": 0}
+            continue
+        obs = float(sel["ex10"].mean())
+        halves = {"2016–2020": float(sel[sel["date"] < SPLIT]["ex10"].mean()) if (sel["date"] < SPLIT).any() else None,
+                  "2021 至今": float(sel[sel["date"] >= SPLIT]["ex10"].mean()) if (sel["date"] >= SPLIT).any() else None}
+        r = {"n": int(len(sel)), "days": int(sel["date"].nunique()), "mean_ex10": round(obs, 4),
+             "pos_share": round(float((sel["ex10"] > 0).mean()), 3),
+             "halves": {k: (round(v, 4) if v is not None else None) for k, v in halves.items()}}
+        if sign != 0 and stage in ("主升", "退潮"):
+            k_by_date = sel.groupby("date").size()
+            arrs = [(by_date[d]["ex10"].values, int(k)) for d, k in k_by_date.items()]
+            tot_k = sum(k for _, k in arrs)
+            cnt = 0
+            for _ in range(N_PERM):
+                s_ = 0.0
+                for a, k in arrs:
+                    s_ += a[RNG.random(len(a)).argsort()[:k]].sum()
+                m_ = s_ / tot_k
+                cnt += (m_ >= obs) if sign > 0 else (m_ <= obs)
+            p_ = cnt / N_PERM
+            ok_dir = all(v is not None and (v > 0 if sign > 0 else v < 0) for v in halves.values())
+            r.update(p=p_, consistent=bool(ok_dir), passed=bool(ok_dir and p_ <= 0.05))
+        res[stage] = r
+    return res
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     st = pd.read_parquet(CACHE / "states_daily.parquet")
@@ -133,6 +173,9 @@ def main():
     rep["q1_emotion_freq"] = freq
     rep["q1_emotion"] = {h: state_test(st["emotion"], fwd(ew, h)) for h in (5, 10, 20)}
     rep["q1_money"] = {h: state_test(st["money"], fwd(ew, h)) for h in (5, 10, 20)}
+
+    # 问题 2
+    rep["q2"] = q2_test()
 
     # 问题 3
     dd20, dd63 = fwd_maxdd(idx, 20), fwd_maxdd(idx, 63)
@@ -174,8 +217,8 @@ def main():
     rep["q4"] = {"eligible": len(rows), "agree_share": agree, "pass": bool(rows and agree >= 2 / 3), "rows": rows}
 
     # 报告
-    L = ["# 第 3 步检验结果（第一版：问题 1、3、4）", "", f"样本：{rep['sample']}，{rep['days']} 个交易日。"
-         "只有统计数字。规则按判定规则 v0.5；这一版还没有主线、政策事件和稳市资金，所以顶部的 T5–T7、底部的政策底和“新主线”条件没算。", "",
+    L = ["# 第 3 步检验结果（第一版：问题 1–4）", "", f"样本：{rep['sample']}，{rep['days']} 个交易日。"
+         "只有统计数字。规则按判定规则 v0.5；这一版还没有政策事件和稳市资金，所以顶部的 T5、T7 和政策底没算；顶部 T6 和底部“新主线”条件也还没接上主线结果。", "",
          PRE_REGISTERED, "## 问题 1：情绪阶段", "",
          "出现频率：" + "，".join(f"{k} {v:.0%}" for k, v in freq.items()), ""]
 
@@ -196,7 +239,18 @@ def main():
         return out + [""]
     L += state_block("情绪阶段（全市场等权）", rep["q1_emotion"], 5)
     L += ["## 问题 1：赚钱效应", ""] + state_block("赚钱效应（全市场等权）", rep["q1_money"], 20)
-    L += ["## 问题 3：顶和底", "", "| 检验 | 段数 | 命中比例 | 基础比例 | 随机检验 p | 结论 |", "|---|---|---|---|---|---|"]
+    L += ["## 问题 2：主线（申万二级行业）", "", "| 阶段 | 主线·天数 | 之后 10 日平均超额 | 超额为正的比例 | 2016–2020 | 2021 至今 | 随机检验 p | 结论 |",
+          "|---|---|---|---|---|---|---|---|"]
+    for stg, v in rep["q2"].items():
+        if not isinstance(v, dict) or not v.get("n"):
+            L.append(f"| {stg} | 0 |  |  |  |  |  |  |")
+            continue
+        h = v["halves"]
+        fmt = lambda x: "" if x is None else f"{x:+.2%}"
+        concl = ("**过关**" if v.get("passed") else "不过关") if "passed" in v else "只报告"
+        pv = f"{v['p']:.3f}" if "p" in v else ""
+        L.append(f"| {stg} | {v['n']} | {v['mean_ex10']:+.2%} | {v['pos_share']:.0%} | {fmt(h['2016–2020'])} | {fmt(h['2021 至今'])} | {pv} | {concl} |")
+    L += ["", "## 问题 3：顶和底", "", "| 检验 | 段数 | 命中比例 | 基础比例 | 随机检验 p | 结论 |", "|---|---|---|---|---|---|"]
     for k, v in {**rep["q3_top"], **rep["q3_bottom"]}.items():
         if v.get("n", 0) == 0:
             L.append(f"| {k} | 0 |  | {v.get('base', 0):.0%} |  | 没出现过 |")
