@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+*.log
+# 原始行情数据不进公开仓库，只放代码和汇总结果
+data/raw/
+data/cache/
+# 个人信息永远不进仓库：自选股、持仓、账户
+data/private/
+*watchlist*
+*自选*
+*持仓*
+*holdings*
+*positions*

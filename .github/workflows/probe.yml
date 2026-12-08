@@ -1,0 +1,49 @@
+name: probe
+# 第 2 步：A股数据可达性测试。在 GitHub 的服务器（美国）上跑一遍 probe/data_probe.py，
+# 结果写进 results/probe/ 并提交。只读公开市场数据，不涉及任何个人信息。
+#
+# 什么时候跑：
+#   - 推送了 probe/ 下的改动、requirements.txt 或本文件
+#   - 在 GitHub 网页的 Actions 页面手动点 Run workflow
+#   - 测试期间的两个定时（北京时间工作日 14:25 盘中、18:10 收盘后），用来分别测实时接口和收盘数据。
+#     数据测试结束后删掉 schedule 这一段。
+on:
+  push:
+    branches: [main]
+    paths: ["probe/**", "requirements.txt", ".github/workflows/probe.yml"]
+  workflow_dispatch:
+  schedule:
+    - cron: "25 6 * * 1-5"
+    - cron: "10 10 * * 1-5"
+permissions:
+  contents: write
+concurrency:
+  group: probe
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Tushare (only when a token secret exists)
+        if: env.TUSHARE_TOKEN != ''
+        run: pip install tushare
+      - name: Probe
+        run: python probe/data_probe.py --env github-actions
+      - name: Privacy check
+        run: python tools/privacy_check.py results/probe
+      - name: Commit results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/probe
+          git commit -m "probe: GitHub Actions 数据测试结果 $(date -u +%FT%TZ)" || { echo "nothing to commit"; exit 0; }
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
