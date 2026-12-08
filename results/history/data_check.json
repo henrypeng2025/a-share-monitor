@@ -1,263 +1,263 @@
 {
- "generated_beijing": "2026-12-08 22:53",
+ "generated_beijing": "2026-12-09 01:53",
  "shards_found": 6,
  "shard_logs": [
   {
    "shard": 0,
-   "total": 10,
-   "sina": 8,
+   "total": 928,
+   "sina": 911,
    "tx": 0,
-   "none": 2,
+   "none": 17,
    "fail": 0,
    "fail_codes": [],
-   "minutes": 0.5,
-   "rows": 30675
+   "minutes": 38.7,
+   "rows": 2432628
   },
   {
    "shard": 1,
-   "total": 10,
-   "sina": 10,
+   "total": 928,
+   "sina": 919,
    "tx": 0,
-   "none": 0,
+   "none": 9,
    "fail": 0,
    "fail_codes": [],
-   "minutes": 0.4,
-   "rows": 39095
+   "minutes": 42.8,
+   "rows": 2427499
   },
   {
    "shard": 2,
-   "total": 10,
-   "sina": 8,
+   "total": 927,
+   "sina": 919,
    "tx": 0,
-   "none": 2,
+   "none": 8,
    "fail": 0,
    "fail_codes": [],
-   "minutes": 0.6,
-   "rows": 32642
+   "minutes": 39.6,
+   "rows": 2461820
   },
   {
    "shard": 3,
-   "total": 10,
-   "sina": 10,
+   "total": 927,
+   "sina": 918,
    "tx": 0,
-   "none": 0,
+   "none": 9,
    "fail": 0,
    "fail_codes": [],
-   "minutes": 0.4,
-   "rows": 38793
+   "minutes": 37.8,
+   "rows": 2452774
   },
   {
    "shard": 4,
-   "total": 10,
-   "sina": 10,
+   "total": 927,
+   "sina": 916,
    "tx": 0,
-   "none": 0,
+   "none": 11,
    "fail": 0,
    "fail_codes": [],
-   "minutes": 0.5,
-   "rows": 38081
+   "minutes": 38.0,
+   "rows": 2450900
   },
   {
    "shard": 5,
-   "total": 10,
-   "sina": 10,
+   "total": 927,
+   "sina": 920,
    "tx": 0,
-   "none": 0,
+   "none": 7,
    "fail": 0,
    "fail_codes": [],
-   "minutes": 0.4,
-   "rows": 39869
+   "minutes": 38.9,
+   "rows": 2457246
   }
  ],
- "rows": 219155,
- "stocks": 56,
+ "rows": 14682867,
+ "stocks": 5503,
  "first": "2009-01-05",
  "last": "2026-12-08",
  "counts": {
-  "total": 60,
-  "sina": 56,
+  "total": 5564,
+  "sina": 5503,
   "tx": 0,
-  "none": 4,
+  "none": 61,
   "fail": 0
  },
  "fail_codes": [],
  "per_year": {
   "2009": {
    "count": 244.0,
-   "mean": 52.05327868852459,
-   "min": 47.0,
-   "max": 54.0
+   "mean": 1536.5,
+   "min": 1437.0,
+   "max": 1610.0
   },
   "2010": {
    "count": 242.0,
-   "mean": 51.35123966942149,
-   "min": 47.0,
-   "max": 54.0
+   "mean": 1782.2438016528927,
+   "min": 1612.0,
+   "max": 1952.0
   },
   "2011": {
    "count": 244.0,
-   "mean": 49.14344262295082,
-   "min": 42.0,
-   "max": 52.0
+   "mean": 2095.1352459016393,
+   "min": 1954.0,
+   "max": 2223.0
   },
   "2012": {
    "count": 243.0,
-   "mean": 50.51851851851852,
-   "min": 45.0,
-   "max": 54.0
+   "mean": 2326.8971193415637,
+   "min": 2167.0,
+   "max": 2418.0
   },
   "2013": {
    "count": 238.0,
-   "mean": 52.50420168067227,
-   "min": 46.0,
-   "max": 56.0
+   "mean": 2369.4621848739494,
+   "min": 2335.0,
+   "max": 2417.0
   },
   "2014": {
    "count": 245.0,
-   "mean": 50.861224489795916,
-   "min": 44.0,
-   "max": 55.0
+   "mean": 2325.318367346939,
+   "min": 2288.0,
+   "max": 2395.0
   },
   "2015": {
    "count": 244.0,
-   "mean": 46.91803278688525,
-   "min": 28.0,
-   "max": 50.0
+   "mean": 2334.3237704918033,
+   "min": 1339.0,
+   "max": 2541.0
   },
   "2016": {
    "count": 244.0,
-   "mean": 47.96311475409836,
-   "min": 42.0,
-   "max": 51.0
+   "mean": 2628.2868852459014,
+   "min": 2506.0,
+   "max": 2830.0
   },
   "2017": {
    "count": 244.0,
-   "mean": 47.42213114754098,
-   "min": 45.0,
-   "max": 50.0
+   "mean": 3045.184426229508,
+   "min": 2828.0,
+   "max": 3249.0
   },
   "2018": {
    "count": 243.0,
-   "mean": 49.26337448559671,
-   "min": 44.0,
-   "max": 53.0
+   "mean": 3361.641975308642,
+   "min": 3142.0,
+   "max": 3549.0
   },
   "2019": {
    "count": 244.0,
-   "mean": 52.74590163934426,
-   "min": 51.0,
-   "max": 53.0
+   "mean": 3626.532786885246,
+   "min": 3552.0,
+   "max": 3741.0
   },
   "2020": {
    "count": 243.0,
-   "mean": 52.10288065843621,
-   "min": 51.0,
-   "max": 53.0
+   "mean": 3892.8971193415637,
+   "min": 3740.0,
+   "max": 4117.0
   },
   "2021": {
-   "count": 243.0,
-   "mean": 52.94238683127572,
-   "min": 52.0,
-   "max": 53.0
+   "count": 244.0,
+   "mean": 4339.631147540984,
+   "min": 7.0,
+   "max": 4592.0
   },
   "2022": {
    "count": 242.0,
-   "mean": 52.921487603305785,
-   "min": 51.0,
-   "max": 53.0
+   "mean": 4736.628099173554,
+   "min": 4592.0,
+   "max": 4898.0
   },
   "2023": {
    "count": 242.0,
-   "mean": 52.32231404958678,
-   "min": 49.0,
-   "max": 53.0
+   "mean": 4997.801652892562,
+   "min": 4898.0,
+   "max": 5089.0
   },
   "2024": {
    "count": 242.0,
-   "mean": 49.51652892561984,
-   "min": 48.0,
-   "max": 51.0
+   "mean": 5095.888429752066,
+   "min": 5052.0,
+   "max": 5114.0
   },
   "2025": {
    "count": 243.0,
-   "mean": 48.03703703703704,
-   "min": 47.0,
-   "max": 49.0
+   "mean": 5136.300411522634,
+   "min": 5098.0,
+   "max": 5171.0
   },
   "2026": {
    "count": 225.0,
-   "mean": 47.062222222222225,
-   "min": 45.0,
-   "max": 48.0
+   "mean": 5194.742222222222,
+   "min": 5152.0,
+   "max": 5221.0
   }
  },
  "calendar_missing": [],
- "calendar_extra": [],
+ "calendar_extra": [
+  "2021-06-27"
+ ],
  "dip_days": {
-  "2011-05-20": 42,
-  "2015-07-07": 39,
-  "2015-07-08": 31,
-  "2015-07-09": 28,
-  "2015-07-10": 28,
-  "2015-07-13": 34,
-  "2015-07-14": 38,
-  "2015-07-15": 40,
-  "2015-07-16": 40
+  "2015-07-07": 2017,
+  "2015-07-08": 1465,
+  "2015-07-09": 1339,
+  "2015-07-10": 1395,
+  "2015-07-13": 1749,
+  "2015-07-14": 1999,
+  "2021-06-27": 7
  },
- "factor_missing_share": 0.0,
- "exright_share": 0.002664780634710593,
- "wild_rows": 3,
+ "factor_missing_share": 0.00010100207268784768,
+ "exright_share": 0.003302692859643828,
+ "wild_rows": 354,
  "known_days": {
   "2015-08-24": {
-   "n": 48,
-   "down95": 44,
-   "down5": 47,
-   "up": 0
+   "n": 2300,
+   "down95": 2187,
+   "down5": 2259,
+   "up": 15
   },
   "2016-01-04": {
-   "n": 44,
-   "down95": 34,
-   "down5": 41,
-   "up": 1
+   "n": 2545,
+   "down95": 1801,
+   "down5": 2409,
+   "up": 41
   },
   "2016-01-07": {
-   "n": 44,
-   "down95": 34,
-   "down5": 42,
-   "up": 1
+   "n": 2552,
+   "down95": 1972,
+   "down5": 2457,
+   "up": 35
   },
   "2018-10-11": {
-   "n": 52,
-   "down95": 21,
-   "down5": 41,
-   "up": 0
+   "n": 3475,
+   "down95": 1431,
+   "down5": 2820,
+   "up": 73
   },
   "2020-02-03": {
-   "n": 52,
-   "down95": 47,
-   "down5": 50,
-   "up": 1
+   "n": 3760,
+   "down95": 3162,
+   "down5": 3456,
+   "up": 164
   },
   "2024-02-05": {
-   "n": 51,
-   "down95": 18,
-   "down5": 35,
-   "up": 4
+   "n": 5099,
+   "down95": 2696,
+   "down5": 3889,
+   "up": 379
   },
   "2025-04-07": {
-   "n": 48,
-   "down95": 38,
-   "down5": 44,
-   "up": 1
+   "n": 5126,
+   "down95": 4245,
+   "down5": 4789,
+   "up": 92
   }
  },
  "misc": {
   "etf": {
    "part": "etf",
-   "minutes": 1.5,
+   "minutes": 174.6,
    "datasets": {
     "etf_sse_shares": {
-     "rows": 14045,
+     "rows": 939510,
      "columns": [
       "序号",
       "基金代码",
@@ -266,15 +266,17 @@
       "统计日期",
       "基金份额"
      ],
-     "first": "2026-11-18",
+     "first": "2015-07-01",
      "last": "2026-12-08"
     }
    },
-   "fails": []
+   "fails": [
+    "上交所 ETF 份额缺 2 天：20150929, 20180917"
+   ]
   },
   "fx": {
    "part": "fx",
-   "minutes": 2.0,
+   "minutes": 2.1,
    "datasets": {
     "cnh_sina": {
      "rows": 3151,
@@ -434,7 +436,7 @@
   },
   "margin": {
    "part": "margin",
-   "minutes": 1.1,
+   "minutes": 0.8,
    "datasets": {
     "margin_sh_jin10": {
      "rows": 4027,
@@ -465,7 +467,7 @@
      "last": "2026-11-05"
     },
     "margin_sh_sse": {
-     "rows": 2000,
+     "rows": 3887,
      "columns": [
       "信用交易日期",
       "融资余额",
@@ -475,7 +477,7 @@
       "融券卖出量",
       "融资融券余额"
      ],
-     "first": "2018-09-05",
+     "first": "2010-03-31",
      "last": "2026-12-07"
     },
     "margin_sz_szse": {
@@ -493,16 +495,14 @@
      "last": "2026-12-07"
     }
    },
-   "fails": [
-    "上交所两融 20100101-20171231：('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))"
-   ]
+   "fails": []
   },
   "sw": {
    "part": "sw",
-   "minutes": 0.3,
+   "minutes": 5.1,
    "datasets": {
     "sw_index": {
-     "rows": 32490,
+     "rows": 568735,
      "columns": [
       "sw_code",
       "level",
@@ -547,10 +547,10 @@
   },
   "ths": {
    "part": "ths",
-   "minutes": 2.6,
+   "minutes": 135.5,
    "datasets": {
     "ths_concept": {
-     "rows": 7358,
+     "rows": 495682,
      "columns": [
       "concept",
       "ths_code",
@@ -562,11 +562,67 @@
       "volume",
       "amount"
      ],
-     "first": "2016-01-04",
+     "first": "2015-01-05",
      "last": "2026-12-08"
     }
    },
-   "fails": []
+   "fails": [
+    "同花顺 阿里巴巴概念：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 丙烯酸：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 草甘膦：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 储能：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 动物疫苗：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 ETC：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 俄乌冲突概念：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 高端装备：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 共同富裕示范区：('Connection aborted.', RemoteDisconnected('Remote end closed connection without",
+    "同花顺 工业母机：('Connection aborted.', RemoteDisconnected('Remote end closed connection without",
+    "同花顺 国产操作系统：('Connection aborted.', RemoteDisconnected('Remote end closed connection without",
+    "同花顺 猴痘概念：('Connection aborted.', RemoteDisconnected('Remote end closed connection without",
+    "同花顺 换电概念：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 黄金概念：('Connection aborted.', RemoteDisconnected('Remote end closed connection without",
+    "同花顺 金属铅：('Connection aborted.', RemoteDisconnected('Remote end closed connection without",
+    "同花顺 军工信息化：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 冷链物流：('Connection aborted.', RemoteDisconnected('Remote end closed connection without",
+    "同花顺 两轮车：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 流感：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 毛发医疗：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 拼多多概念：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 染料：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 人形机器人：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 生物疫苗：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 水利：('Connection aborted.', RemoteDisconnected('Remote end closed connection without",
+    "同花顺 水泥概念：('Connection aborted.', RemoteDisconnected('Remote end closed connection without",
+    "同花顺 数字经济：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 数字孪生：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 数字水印：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 数字乡村：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 AI视频：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 ST板块：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 算力租赁：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 钛白粉概念：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 太赫兹：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 碳交易：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 碳纤维：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 特钢概念：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 特高压：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 腾讯概念：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 特色小镇：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 特斯拉概念：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 天津自贸区：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 同花顺漂亮100：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 同花顺中特估100：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 铜缆高速连接：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 统一大市场：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 TOPCON电池：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 MCU芯片：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 卫星导航：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 文化传媒概念：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 WiFi 6：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 物联网：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): Read timed out. (read tim",
+    "同花顺 语音技术：HTTPSConnectionPool(host='d.10jqka.com.cn', port=443): (Caused by SSLError(SSLEO",
+    "同花顺 华为盘古：('Connection aborted.', RemoteDisconnected('Remote end closed connection without"
+   ]
   }
  }
 }
