@@ -92,7 +92,7 @@ def main():
         rep["exright_share"] = float(exday.mean())
         lines += ["## 复权与异常涨跌", "",
                   f"- 没有复权因子的行：{rep['factor_missing_share']:.2%}（这些行的收益率在除权日会有误差）",
-                  f"- 除权除息日占比：{rep['exright_share']:.2%}（正常约 1–2%）"]
+                  f"- 除权除息日占比：{rep['exright_share']:.2%}（A 股大多一年分红一次，约 0.3–0.5%）"]
         ret = df["close"] / df["prevclose"] - 1
         first_day = g.cumcount() == 0
         wild = (ret.abs() > 0.21) & ~first_day
