@@ -1,0 +1,42 @@
+name: validate
+# 第 3 步：用缓存里的历史数据算出每天的状态，检验说明书第 14 节的问题。
+# 原始数据从 Actions 缓存恢复（history.yml 下载的），不进公开仓库；只提交 results/validation/ 里的统计结果。
+# 触发：修改 validate/RUN，或在 Actions 页面手动运行。
+on:
+  push:
+    branches: [main]
+    paths: ["validate/RUN"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: validate
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - name: Restore raw data (private cache)
+        uses: actions/cache/restore@v4
+        with:
+          path: data/cache
+          key: ashare-raw-v1-none
+          restore-keys: ashare-raw-v1-
+          fail-on-cache-miss: true
+      - run: python validate/panel.py
+      - run: python validate/states.py
+      - run: python validate/questions.py
+      - name: Privacy check
+        run: python tools/privacy_check.py results/validation
+      - name: Commit results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/validation
+          git commit -m "validate: 第 3 步检验结果 $(date -u +%FT%TZ)" || { echo "nothing to commit"; exit 0; }
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
