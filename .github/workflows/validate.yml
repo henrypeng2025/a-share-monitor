@@ -29,12 +29,11 @@ jobs:
           restore-keys: ashare-raw-v1-
           fail-on-cache-miss: true
       - run: python validate/panel.py
-      - run: python validate/calibrate.py
       - run: python validate/mainline.py
       - run: python validate/states.py
-      - run: python validate/questions.py
-      # heldout.py、heldout_bottom.py、heldout_emotion.py、top_confirm.py 是只跑一次的检验，2026-12-09 已跑完，结果留在 results/validation/，不再重跑
-      - run: python validate/top_tiers.py
+      # 只跑一次的检验跑完后从这里拿掉，结果留在 results/validation/，不再重跑：
+      #   calibrate.py、questions.py、heldout.py、heldout_bottom.py、heldout_emotion.py、top_confirm.py、top_tiers.py（2026-12-09）
+      - run: python validate/top_mainline2.py
       - name: Privacy check
         run: python tools/privacy_check.py results/validation
       - name: Commit results
