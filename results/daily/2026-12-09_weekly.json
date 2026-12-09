@@ -1,0 +1,25 @@
+{
+ "date": "2026-12-09",
+ "mode": "weekly",
+ "days": [
+  "2026-12-09"
+ ],
+ "status": {
+  "mode": "weekly",
+  "date": "2026-12-09",
+  "run_beijing": "2026-12-09 17:54",
+  "sw": {},
+  "fails": [
+   "申万行业归属：HTTPSConnectionPool(host='www.swsresearch.com', port=443): Read timed out. (read",
+   "申万二级名称：HTTPSConnectionPool(host='www.swsresearch.com', port=443): Read timed out. (read"
+  ]
+ },
+ "mainlines_end": [
+  "IT服务Ⅱ",
+  "白色家电",
+  "白酒Ⅱ",
+  "非白酒"
+ ],
+ "new": [],
+ "removed": []
+}
