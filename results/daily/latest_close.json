@@ -5,8 +5,8 @@
  "status": {
   "mode": "close",
   "date": "2026-12-09",
-  "run_beijing": "2026-12-09 16:01",
-  "quote_time": "2026-12-09 16:03",
+  "run_beijing": "2026-12-09 16:40",
+  "quote_time": "2026-12-09 16:15",
   "stocks": {
    "rows_today": 5222,
    "codes_quoted": 5225,
@@ -30,6 +30,7 @@
    }
   },
   "margin": {
+   "sh_rows": 7,
    "sz_rows": 0
   },
   "etf": {
@@ -41,13 +42,23 @@
    "repo_rows": 746,
    "repo_last": "2026-12-09"
   },
-  "fails": [
-   "上交所两融：Length mismatch: Expected axis has 0 elements, new values have 13 elements"
-  ]
+  "us_level": {
+   "asof": "2026-12-08",
+   "rule_level": "L3",
+   "rule_level_name": "警戒"
+  },
+  "fails": []
  },
  "bottom": {
   "stage": "政策底已现",
   "drawdown_52w": -0.2579,
+  "confirm_items": {
+   "中证全指站回 60 日线且 5 日均成交额高于 20 日均成交额 20%": false,
+   "站上 20 日线的个股 20 个交易日内从 15% 以下升到 60% 以上": false,
+   "融资余额近 10 个交易日增加、此前 20 个交易日减少": true
+  },
+  "index_vs_ma60": -0.0591,
+  "above20_min20": 0.0698,
   "panic_within_60d": true,
   "confirm_today": false,
   "policy_bottom_last": "2026-10-19",
@@ -236,21 +247,92 @@
    "FR007减FDR007_bp": 3.0,
    "小盘相对沪深300_5日": -0.0067,
    "小盘指数": "中证 1000（中证 2000 当天未更新）",
-   "融资余额5日变化": -0.0042
+   "融资余额5日变化": -0.0042,
+   "资金利率减政策利率_5日均_bp": 0.6,
+   "美股规则等级": "L3（美东 2026-12-08）"
   },
-  "not_connected": [
-   "DR007 减 7 天逆回购利率（政策利率历史未接入）",
-   "美股系统的风险等级（未接入）"
+  "not_connected": []
+ },
+ "flows": {
+  "amount_share_up": [
+   {
+    "name": "计算机设备",
+    "share": 0.0282,
+    "vs_prev5": 0.0077
+   },
+   {
+    "name": "半导体",
+    "share": 0.1555,
+    "vs_prev5": 0.007
+   },
+   {
+    "name": "通用设备",
+    "share": 0.0402,
+    "vs_prev5": 0.0047
+   },
+   {
+    "name": "汽车零部件",
+    "share": 0.0327,
+    "vs_prev5": 0.0046
+   },
+   {
+    "name": "医疗服务",
+    "share": 0.0148,
+    "vs_prev5": 0.0042
+   }
+  ],
+  "top_ret": [
+   {
+    "name": "旅游及景区",
+    "ret": 0.0182
+   },
+   {
+    "name": "电机Ⅱ",
+    "ret": 0.0161
+   },
+   {
+    "name": "自动化设备",
+    "ret": 0.0048
+   },
+   {
+    "name": "油服工程",
+    "ret": 0.0043
+   },
+   {
+    "name": "家电零部件Ⅱ",
+    "ret": 0.0033
+   }
+  ],
+  "bottom_ret": [
+   {
+    "name": "一般零售",
+    "ret": -0.0338
+   },
+   {
+    "name": "饮料乳品",
+    "ret": -0.0305
+   },
+   {
+    "name": "休闲食品",
+    "ret": -0.0294
+   },
+   {
+    "name": "饲料",
+    "ret": -0.0282
+   },
+   {
+    "name": "种植业",
+    "ret": -0.028
+   }
   ]
  },
+ "vs_prev_close": null,
  "data": {
   "stocks_market_daily": "2026-12-09",
   "index_000985": "2026-12-09",
   "margin": "2026-12-08",
   "etf_sse": "2026-12-08",
   "cnh": "2026-12-08",
-  "fails": [
-   "上交所两融：Length mismatch: Expected axis has 0 elements, new values have 13 elements"
-  ]
+  "fails": []
  }
 }
