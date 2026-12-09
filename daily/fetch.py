@@ -330,7 +330,13 @@ def sw_l2_names(fails: list[str]) -> pd.DataFrame:
         time.sleep(0.4)
     out = pd.DataFrame(rows).sort_values("match_share", ascending=False).drop_duplicates("l2").sort_values("l2")
     MANUAL.mkdir(parents=True, exist_ok=True)
-    out.to_csv(MANUAL / "sw_l2_names.csv", index=False)
+    old = MANUAL / "sw_l2_names.csv"
+    n_old = len(pd.read_csv(old)) if old.exists() else 0
+    if len(out) < max(100, int(n_old * 0.9)):
+        # 申万官网时好时坏：只取到一部分时不覆盖原来的名称表
+        fails.append(f"申万二级名称只取到 {len(out)} 个（原有 {n_old} 个），沿用原来的")
+        return out
+    out.to_csv(old, index=False)
     log(f"申万二级名称：{len(out)} 个")
     return out
 

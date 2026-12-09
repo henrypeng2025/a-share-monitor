@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from top_tiers import W1, market_heat, pct_rank  # noqa: E402
 
 OUT = ROOT / "results" / "daily"
 MODE_CN = {"close": "盘后", "intraday": "盘中", "weekly": "周报"}
+DATED = re.compile(r"^\d{4}-\d{2}-\d{2}_")
 
 REC_BOTTOM = ("市场底的历史战绩：2016 年以来确认 22 次，60 个交易日后中证全指上涨的占 77%（平时 50%）；"
               "2010–2015 年 14 次，64%（平时 46%），方向一致但次数少、统计上没站稳。")
@@ -145,7 +147,7 @@ def intraday_log(rep: dict, day: pd.Timestamp) -> dict:
 
 def vs_prev(rep: dict, day: pd.Timestamp) -> dict | None:
     """和上一个交易日的盘后摘要比。"""
-    prev = sorted(p for p in OUT.glob("*_close.json") if p.name[:10] < f"{day:%Y-%m-%d}")
+    prev = sorted(p for p in OUT.glob("*_close.json") if DATED.match(p.name) and p.name[:10] < f"{day:%Y-%m-%d}")
     if not prev:
         return None
     q = json.loads(prev[-1].read_text(encoding="utf-8"))
@@ -467,7 +469,7 @@ def render(rep: dict) -> str:
 
 
 def weekly(day: pd.Timestamp, status: dict) -> tuple[dict, str]:
-    files = sorted(OUT.glob("*_close.json"))
+    files = sorted(p for p in OUT.glob("*_close.json") if DATED.match(p.name))     # 不含 latest_close.json
     week = []
     for p in files:
         dte = pd.Timestamp(p.name[:10])
