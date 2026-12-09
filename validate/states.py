@@ -276,13 +276,13 @@ def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series,
     amt5, amt20 = amt.rolling(5).mean(), amt.rolling(20).mean()
     c1 = (idx > ma60) & (amt5 > amt20 * 1.2)
     c2 = (a20 > 0.60) & (a20.rolling(20).min() < 0.15)
-    c3 = ms["new_main"] if ms is not None else pd.Series(False, index=idx.index)   # 新主线出现
+    # “有新主线”一项按主线规则几乎每天成立，起不到确认作用，2026-12-09 用户同意去掉（判定规则 v0.7）
     if len(mg):
         bal = mg["bal"].reindex(idx.index)
         c4 = (bal > bal.shift(10)) & (bal.shift(10) < bal.shift(30))
     else:
         c4 = pd.Series(False, index=idx.index)
-    b["C"] = (c1.astype(int) + c2.astype(int) + c3.astype(int) + c4.astype(int).fillna(0)) >= 2
+    b["C"] = (c1.astype(int) + c2.astype(int) + c4.astype(int).fillna(0)) >= 2
     b["market_bottom"] = b["P"].rolling(60, min_periods=1).max().astype(bool) & b["C"]
     # 小盘底：中证1000、中证2000 都站回 60 日线且放量（用全市场成交额代替），同时宽度扩散
     sm = pd.Series(False, index=idx.index)

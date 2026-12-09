@@ -33,8 +33,8 @@ jobs:
       - run: python validate/mainline.py
       - run: python validate/states.py
       - run: python validate/questions.py
-      - run: python validate/heldout.py
-      - run: python validate/heldout_bottom.py
+      # heldout.py、heldout_bottom.py 是只跑一次的样本外检验，2026-12-09 已跑完，结果留在 results/validation/，不再重跑
+      - run: python validate/heldout_emotion.py
       - name: Privacy check
         run: python tools/privacy_check.py results/validation
       - name: Commit results
