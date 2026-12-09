@@ -1,10 +1,10 @@
 name: daily
 # 试运行：每个交易日采集数据、算出各项状态，写数据摘要和报告草稿到 results/daily/（不发送给任何人）。
 # 原始数据只在 Actions 缓存里（不进公开仓库）。和美股仓库完全分开，不读也不改美股的任何东西。
-# 时间（北京时间）：盘中 14:05，盘后 16:35（周一至五）；周报 周日 16:35。非交易日脚本自己退出。
+# 时间（北京时间）：盘中 13:50（14:20 的盘中报告要用，留出余量），盘后 16:35（周一至五）；周报 周日 16:35。非交易日脚本自己退出。
 on:
   schedule:
-    - cron: "5 6 * * 1-5"
+    - cron: "50 5 * * 1-5"
     - cron: "35 8 * * 1-5"
     - cron: "20 9 * * 1-5"
     - cron: "35 8 * * 0"
@@ -38,7 +38,7 @@ jobs:
         name: Pick mode
         run: |
           case "${{ github.event.schedule }}" in
-            "5 6 * * 1-5")  echo "mode=intraday" >> "$GITHUB_OUTPUT" ;;
+            "50 5 * * 1-5") echo "mode=intraday" >> "$GITHUB_OUTPUT" ;;
             "35 8 * * 1-5") echo "mode=close" >> "$GITHUB_OUTPUT" ;;
             "20 9 * * 1-5") echo "mode=close_backup" >> "$GITHUB_OUTPUT" ;;
             "35 8 * * 0")   echo "mode=weekly" >> "$GITHUB_OUTPUT" ;;

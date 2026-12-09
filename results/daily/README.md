@@ -2,7 +2,7 @@
 
 每个交易日由 `.github/workflows/daily.yml` 自动生成：
 
-- `YYYY-MM-DD_intraday.md / .json`：盘中（北京时间 14:05 左右的行情）
+- `YYYY-MM-DD_intraday.md / .json`：盘中（北京时间 13:50 左右的行情）
 - `YYYY-MM-DD_close.md / .json`：盘后
 - `YYYY-MM-DD_weekly.md / .json`：周日的本周摘要
 - `latest_*.json`：最近一次，供以后的报告任务读取

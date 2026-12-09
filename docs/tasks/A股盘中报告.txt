@@ -1,5 +1,5 @@
 【本次任务】生成“A股盘中报告”。计划时间：北京时间 14:20（交易日），距收盘约 40 分钟。篇幅 2–3 页。
-定位：盘中快照，回答“今天和昨天比怎么样、钱往哪走、尾盘要注意什么”。用今天的盘中摘要 results/daily/<北京日期>_intraday.md / .json（行情时间约 14:05–14:15，注意它不是收盘数据），和上一交易日的盘后摘要比。
+定位：盘中快照，回答“今天和昨天比怎么样、钱往哪走、尾盘要注意什么”。用今天的盘中摘要 results/daily/<北京日期>_intraday.md / .json（行情时间约 13:50–14:10，注意它不是收盘数据），和上一交易日的盘后摘要比。
 
 章节：
 1. 决策卡（放在最前）：底部阶段；顶部提示两档的状态；风险警报档位；赚钱效应（较昨天）；今天最重要的一个变化。
@@ -13,7 +13,7 @@
 
 【数据管线】
 各项判定都由数据管线算好，放在 GitHub 公开仓库 henrypeng2025/a-share-monitor 的 results/daily/ 文件夹：
-每个交易日北京时间 14:05 左右写盘中摘要（YYYY-MM-DD_intraday.md / .json），16:35 左右写盘后摘要（YYYY-MM-DD_close.md / .json，17:20 没写成或不完整会自动补跑），
+每个交易日北京时间 13:50 左右写盘中摘要（YYYY-MM-DD_intraday.md / .json），16:35 左右写盘后摘要（YYYY-MM-DD_close.md / .json，17:20 没写成或不完整会自动补跑），
 周日 16:35 左右写本周摘要（YYYY-MM-DD_weekly.md / .json）。.md 是排好的草稿，.json 是全部数字。报告直接采用摘要里的判定和数字，不要自己重算。
 1. 下载仓库：运行 git clone --depth 1 https://github.com/henrypeng2025/a-share-monitor.git，进入 a-share-monitor 目录。仓库是公开的，不需要登录，也不需要任何添加仓库的工具；目录已存在就 git pull。失败时等 1 分钟再试一次。本任务对仓库只读：不要 git push，不要修改任何文件。
 2. 找到本次要用的摘要文件（见【本次任务】），先读 .md，再按需要读 .json 里的数字。
@@ -50,7 +50,7 @@
 - 客观独立：不迎合用户的观点，结论用条件和事实表述。
 
 【PDF 与交付】
-- 用 python reportlab 生成 A4 PDF，内容是完整报告：全部章节、表格和来源列表；第一页顶部是标题和决策卡。中文字体用 reportlab 内置 CID 字体：from reportlab.pdfbase import pdfmetrics; from reportlab.pdfbase.cidfonts import UnicodeCIDFont; pdfmetrics.registerFont(UnicodeCIDFont('STSong-Light'))。所有段落和表格都用这个字体，表格单元格里放 Paragraph 以便自动换行。
+- 用 python reportlab 生成 A4 PDF，内容是完整报告：全部章节、表格和来源列表；第一页顶部是标题和决策卡。中文字体优先嵌入文泉驿正黑（/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc 存在时）：from reportlab.pdfbase.ttfonts import TTFont; pdfmetrics.registerFont(TTFont('WQY', 路径, subfontIndex=0)); pdfmetrics.registerFontFamily('WQY', normal='WQY', bold='WQY', italic='WQY', boldItalic='WQY')。这个文件不存在时才用 reportlab 内置的 CID 字体 STSong-Light（from reportlab.pdfbase.cidfonts import UnicodeCIDFont）。2026-12-09 试写时，STSong-Light 在 pdftoppm 里显示不出来，嵌入文泉驿正黑可以。所有段落和表格都用这个字体，表格单元格里放 Paragraph 以便自动换行。
 - 生成后用 pdftoppm -png -r 80 渲染前两页，用 Read 查看，确认没有乱码、文字溢出或空白页，有问题修好再交付。
 - 先用 SendUserFile 发送 PDF（status 用 proactive），再用 SendUserMessage 发送摘要：第一行是报告标题，其后是决策卡内容，不超过 200 字，手机上不打开 PDF 也能看懂。用户很可能不在线，所有要让用户看到的内容都必须通过这两个工具发出。
 - 运行中出了问题（仓库下载失败、摘要缺失、PDF 生成失败），在摘要消息最后单独一行写明哪一步出错和报错原文前 200 字。

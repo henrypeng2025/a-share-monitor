@@ -2,7 +2,7 @@
 
 用法：python daily/update.py --mode close|intraday|weekly [--date YYYY-MM-DD]
   close     盘后（北京 16:35 左右跑）：追加当天行情和其他数据，存回缓存，写盘后摘要
-  intraday  盘中（北京 14:05 左右跑）：用当时的行情算一遍，写盘中摘要；不存回缓存
+  intraday  盘中（北京 13:50 左右跑）：用当时的行情算一遍，写盘中摘要；不存回缓存
   close_backup  备用（北京 17:20 左右）：16:35 那次没跑成或数据不全时补跑一次盘后
   weekly    周日：刷新申万行业归属和行业名称，写本周摘要
 非交易日直接退出。原始数据只在 Actions 缓存里；仓库里只放 results/daily/ 下的汇总。
