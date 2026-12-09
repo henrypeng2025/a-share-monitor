@@ -16,7 +16,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "validate"))
-from states import CACHE, etf_groups, read_index, read_margin  # noqa: E402
+from states import CACHE, etf_groups, policy_events, read_index, read_margin  # noqa: E402
 from top_tiers import W1, market_heat, pct_rank  # noqa: E402
 
 OUT = ROOT / "results" / "daily"
@@ -25,7 +25,12 @@ DATED = re.compile(r"^\d{4}-\d{2}-\d{2}_")
 
 REC_BOTTOM = ("市场底的历史战绩：2016 年以来确认 22 次，60 个交易日后中证全指上涨的占 77%（平时 50%）；"
               "2010–2015 年 14 次，64%（平时 46%），方向一致但次数少、统计上没站稳。")
-REC_TOP1 = "主线过热的历史战绩：2016 年以来，提示之后 20 个交易日内先跌 5% 的占 57%，同一天随机一个行业是 53%。"
+REC_TOP1 = ("主线过热的历史战绩（要比 60 日低点高 20% 以上）：2016 年以来每年约 60 段，提示后 20 个交易日内先跌 5% 的占 55%，"
+            "同一天随机一个行业是 50%（2010–2015 年 40% 对 36%）；提示后 60 个交易日内出现比提示日低 5% 以上价格的占 75%"
+            "（随机行业 65%）；提示后 20 天内中位数还会再涨约 4%。")
+RALLY_MIN = 0.20          # 第一档·主线过热：比近 60 个交易日的最低收盘高 20% 以上（判定规则 v0.11）
+INDICES = [("000001", "上证指数"), ("000016", "上证50"), ("000300", "沪深300"), ("000905", "中证500"),
+           ("000852", "中证1000"), ("932000", "中证2000"), ("399006", "创业板指"), ("000688", "科创50"), ("000985", "中证全指")]
 REC_TOP2 = ("趋势转坏的历史战绩：2010 年以来 10 轮 20% 以上的大跌都报出过，报出时离高点的跌幅中位数约 9%；"
             "平均每年约 1.7 次假警报，假警报之后 60 个交易日平均又涨 5%。")
 REC_NOTE = "两档顶部提示都没达到事先定的过关标准，只作提示。"
@@ -72,6 +77,7 @@ def tier2_state(idx: pd.Series, m: pd.DataFrame, mb: pd.Series) -> dict:
             "new_today": bool(active and last_sig == d),
             "last_reset": f"{last_reset:%Y-%m-%d}" if last_reset is not None else None,
             "dd120_now": f(dd120.iloc[-1]), "below_ma60_days": int((idx < ma60)[::-1].cumprod().sum()),
+            "above_ma60_days": int((idx > ma60)[::-1].cumprod().sum()), "index_to_ma60": f(ma60.iloc[-1] / idx.iloc[-1] - 1),
             "above20_now": f(m["above20"].iloc[-1])}
 
 
@@ -83,9 +89,55 @@ def mainline_now(day: pd.Timestamp) -> pd.DataFrame:
     ml["dev60"] = ml["level"] / g["level"].transform(lambda s: s.rolling(60, min_periods=40).mean()) - 1
     parts = [g[c].transform(lambda s: pct_rank(s, W1)) for c in ("amt_share5", "r20", "zt5", "above20", "dev60")]
     ml["heat"] = pd.concat(parts, axis=1).mean(axis=1, skipna=True)
+    ml["rally60"] = ml["level"] / g["level"].transform(lambda s: s.rolling(60, min_periods=40).min()) - 1
     last = ml["date"].max()
     cur = ml[ml["date"] == min(last, day)].copy()
     return cur.sort_values("strength", ascending=False)
+
+
+def week_base(dates: pd.DatetimeIndex, d: pd.Timestamp) -> pd.Timestamp | None:
+    """本周以来的起点：本周一之前的最后一个交易日。"""
+    mon = d - pd.Timedelta(days=d.weekday())
+    prev = dates[dates < mon]
+    return prev.max() if len(prev) else None
+
+
+def indices_table(d: pd.Timestamp) -> list[dict]:
+    rows = []
+    for code, name in INDICES:
+        s = read_index(code)
+        s = s[s.index <= d]
+        if len(s) < 2:
+            continue
+        last = s.index[-1]
+        wb = week_base(s.index, d)
+        rows.append({"code": code, "name": name, "date": f"{last:%Y-%m-%d}", "close": f(s.iloc[-1]),
+                     "r1": f(s.iloc[-1] / s.iloc[-2] - 1), "r5": f(s.iloc[-1] / s.iloc[-6] - 1) if len(s) > 5 else None,
+                     "r20": f(s.iloc[-1] / s.iloc[-21] - 1) if len(s) > 20 else None,
+                     "wtd": f(s.iloc[-1] / s[wb] - 1) if wb is not None else None,
+                     "vs_ma60": f(s.iloc[-1] / s.tail(60).mean() - 1) if len(s) >= 60 else None,
+                     "vs_ma250": f(s.iloc[-1] / s.tail(250).mean() - 1) if len(s) >= 250 else None})
+    return rows
+
+
+def industries_week(d: pd.Timestamp, l2n: dict) -> dict:
+    """本周以来各申万二级行业的涨跌（成分股等权），涨得最多、跌得最多各 10 个。"""
+    ml = pd.read_parquet(CACHE / "mainline_daily.parquet", columns=["date", "l2", "level"])
+    dates = pd.DatetimeIndex(sorted(ml["date"].unique()))
+    dates = dates[dates <= d]
+    if not len(dates):
+        return {}
+    last = dates.max()
+    wb = week_base(dates, last)
+    if wb is None:
+        return {}
+    a = ml[ml["date"] == last].set_index("l2")["level"]
+    b = ml[ml["date"] == wb].set_index("l2")["level"]
+    r = (a / b - 1).dropna().sort_values()
+    item = lambda k, v: {"name": l2n.get(k, k), "ret": f(v)}
+    return {"since": f"{wb:%Y-%m-%d}", "through": f"{last:%Y-%m-%d}", "n": int(len(r)),
+            "top": [item(k, v) for k, v in r[::-1].head(10).items()],
+            "bottom": [item(k, v) for k, v in r.head(10).items()]}
 
 
 def names_l2() -> dict:
@@ -289,7 +341,26 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     confirm_items = {"中证全指站回 60 日线且 5 日均成交额高于 20 日均成交额 20%": c1,
                      "站上 20 日线的个股 20 个交易日内从 15% 以下升到 60% 以上": c2,
                      "融资余额近 10 个交易日增加、此前 20 个交易日减少": c4}
+    n = len(idx)
+    pz = np.flatnonzero(st["P"].fillna(False).to_numpy())
+    pbz = np.flatnonzero(pb.to_numpy())
+    pre = st["policy_pre_low"].iloc[-1]
+    gaps = {"index_to_ma60": f(ma60.iloc[-1] / idx.iloc[-1] - 1),
+            "amount_5_over_20": f(amt.tail(5).mean() / amt.tail(20).mean()),
+            "above20_now": f(a20.iloc[-1]), "above20_min20": f(a20.tail(20).min()),
+            "margin_chg10": f(bal.iloc[-1] / bal.iloc[-11] - 1) if bal.notna().tail(11).all() else None,
+            "margin_chg_prior20": f(bal.iloc[-11] / bal.iloc[-31] - 1) if bal.notna().tail(31).all() else None,
+            "panic_last": f"{idx.index[pz[-1]]:%Y-%m-%d}" if len(pz) else None,
+            "panic_window_left": int(pz[-1] + 59 - (n - 1)) if len(pz) and pz[-1] + 59 >= n - 1 else 0,
+            "policy_stage_left": int(pbz[-1] + 59 - (n - 1)) if len(pbz) and pbz[-1] + 59 >= n - 1 else 0,
+            "vs_policy_pre_low": f(idx.iloc[-1] / pre - 1) if pd.notna(pre) else None}
+    ev = policy_events()
+    recent_ev = []
+    if len(ev):
+        e = ev[(ev["date"] > d - pd.Timedelta(days=90)) & (ev["date"] <= d)].sort_values("date")
+        recent_ev = [{"date": f"{r.date:%Y-%m-%d}", "event": str(r.event), "score": int(r.score)} for r in e.itertuples()]
     rep["bottom"] = {"stage": str(st["bottom_stage"].iloc[-1]), "drawdown_52w": f(st["drawdown"].iloc[-1]),
+                     "gaps": gaps, "policy_events_90d": recent_ev,
                      "confirm_items": confirm_items, "index_vs_ma60": f(idx.iloc[-1] / ma60.iloc[-1] - 1),
                      "above20_min20": f(a20.tail(20).min()),
                      "panic_within_60d": bool(st["P"].tail(60).any()), "confirm_today": bool(st["C"].iloc[-1]),
@@ -304,8 +375,13 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     cur = mainline_now(d)
     l2n, sn = names_l2(), stock_names()
     mains = cur[cur["is_main"].fillna(False).astype(bool)]
-    hot = mains[mains["heat"] >= 0.90]
-    rep["top"] = {"tier1_mainline_overheat": [{"l2": r.l2, "name": l2n.get(r.l2, r.l2), "heat": f(r.heat)} for r in hot.itertuples()],
+    hot = mains[(mains["heat"] >= 0.90) & (mains["rally60"] >= RALLY_MIN)]
+    warm = mains[(mains["heat"] >= 0.90) & ~(mains["rally60"] >= RALLY_MIN)]
+    rep["top"] = {"tier1_mainline_overheat": [{"l2": r.l2, "name": l2n.get(r.l2, r.l2), "heat": f(r.heat), "rally60": f(r.rally60)}
+                                              for r in hot.itertuples()],
+                  "mainline_warm": [{"l2": r.l2, "name": l2n.get(r.l2, r.l2), "heat": f(r.heat), "rally60": f(r.rally60)}
+                                    for r in warm.itertuples()],
+                  "rally_min": RALLY_MIN,
                   "tier2_trend_break": t2,
                   "market_heat": f(hm["heat"].iloc[-1]), "market_heat_5y": f(hm["heat5y"].iloc[-1]),
                   "big_overheat": bool(hm["big_hot"].iloc[-1]),
@@ -314,8 +390,9 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     # 主线（现状）
     rows = []
     for r in mains.itertuples():
+        flag = ("过热" if r.rally60 >= RALLY_MIN else "偏热") if r.heat >= 0.90 else ""
         rows.append({"l2": r.l2, "name": l2n.get(r.l2, r.l2), "stage": r.stage, "days": f(r.days_main), "r20": f(r.r20),
-                     "amt_share5": f(r.amt_share5), "above20": f(r.above20), "heat": f(r.heat),
+                     "amt_share5": f(r.amt_share5), "above20": f(r.above20), "heat": f(r.heat), "rally60": f(r.rally60), "flag": flag,
                      "leader": sn.get(str(r.lead_code), str(r.lead_code)) if pd.notna(r.lead_code) else None,
                      "leader_streak": f(r.lead_streak)})
     top10 = [{"name": l2n.get(r.l2, r.l2), "r5": f(r.r5), "r20": f(r.r20)} for r in cur.head(10).itertuples()]
@@ -352,6 +429,8 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
                     "support_large_recent": bool(st["prop_large"].tail(5).fillna(False).any()),
                     "support_small_recent": bool(st["prop_small"].tail(5).fillna(False).any())}
 
+    rep["indices"] = indices_table(d)
+    rep["week"] = industries_week(d, l2n)
     rep["risk"] = risk_alerts(idx, mm, mg, status)
     rep["flows"] = flows(d, l2n)
     rep["vs_prev_close"] = vs_prev(rep, day)
@@ -381,6 +460,44 @@ def fmt_risk(k: str, v) -> str:
     return pct(v, 1, True)
 
 
+def gap_lines(b: dict) -> list[str]:
+    """底部：离各个条件还差多少。"""
+    g = b.get("gaps") or {}
+    if not g:
+        return []
+    L = []
+    if g.get("panic_last"):
+        L.append(f"- 最近一次恐慌：{g['panic_last']}；确认市场底要在恐慌后 60 个交易日内，" +
+                 (f"窗口还剩 {g['panic_window_left']} 个交易日" if g.get("panic_window_left") else "窗口已过，要等下一次恐慌"))
+    a, r = g.get("index_to_ma60"), g.get("amount_5_over_20")
+    L.append(f"- 第一项还差：中证全指{'已在 60 日线上方' if a is not None and a <= 0 else f'还要涨 {pct(a, 1)} 才回到 60 日线'}；"
+             f"5 日均成交额是 20 日均的 {num(r)} 倍（要 1.2 倍以上）")
+    L.append(f"- 第二项还差：站上 20 日线的个股现在 {pct(g.get('above20_now'), 0)}（要升到 60% 以上），"
+             f"近 20 个交易日最低 {pct(g.get('above20_min20'), 0)}（要先低于 15%）")
+    if g.get("margin_chg10") is not None:
+        L.append(f"- 第三项：融资余额近 10 个交易日 {pct(g['margin_chg10'], 1, True)}，此前 20 个交易日 {pct(g.get('margin_chg_prior20'), 1, True)}")
+    if g.get("policy_stage_left"):
+        L.append(f"- 政策底阶段还剩 {g['policy_stage_left']} 个交易日（政策底后 60 个交易日内）；中证全指比政策底前的低点 {pct(g.get('vs_policy_pre_low'), 1, True)}")
+    if b.get("policy_events_90d"):
+        L.append("- 近 90 天政策事件表里的事件：" + "；".join(f"{e['date']} {e['event']}（{e['score']:+d}）" for e in b["policy_events_90d"]))
+    return L
+
+
+def index_lines(rep: dict) -> list[str]:
+    rows = rep.get("indices") or []
+    if not rows:
+        return []
+    L = ["| 指数 | 收盘 | 今天 | 5 日 | 20 日 | 本周以来 | 相对 60 日线 | 相对 250 日线 | 数据日期 |", "|---|---|---|---|---|---|---|---|---|"]
+    for x in rows:
+        L.append(f"| {x['name']} | {num(x['close'])} | {pct(x['r1'], 2, True)} | {pct(x['r5'], 1, True)} | {pct(x['r20'], 1, True)} | "
+                 f"{pct(x['wtd'], 1, True)} | {pct(x['vs_ma60'], 1, True)} | {pct(x['vs_ma250'], 1, True)} | {x['date']} |")
+    late = [x["name"] for x in rows if x["date"] != rep["data_through"]]
+    if late:
+        L.append("")
+        L.append(f"{'、'.join(late)} 当天还没更新，是前一交易日的数。")
+    return L + [""]
+
+
 def render(rep: dict) -> str:
     mode = MODE_CN[rep["mode"]]
     b, t, br, sh, fu, rk = rep["bottom"], rep["top"], rep["breadth"], rep["short"], rep["funds"], rep["risk"]
@@ -402,27 +519,39 @@ def render(rep: dict) -> str:
           f"- 最近一次政策底：{b['policy_bottom_last'] or '无'}；二次探底中：{'是' if b['second_dip'] else '否'}",
           f"- 最近一次市场底确认：{b['market_bottom_last'] or '无'}",
           "- 确认市场底的三项（近 60 个交易日出现过恐慌后，满足其中两项）：" + "；".join(f"{k} {'✓' if v else '✗'}" for k, v in b.get("confirm_items", {}).items()),
+          *gap_lines(b),
           f"- {b['record']}", "",
           "## 二、顶部提示", ""]
     if t2["active"]:
         L.append(f"- **第二档·趋势转坏：生效中**（{t2['last_signal']} 报出，当时距近 120 日高点 {pct(t2['dd_at_signal'])}"
-                 f"{'，今天新报出' if t2['new_today'] else ''}）。中证全指连续 5 天站回 60 日线或市场底确认后解除。")
+                 f"{'，今天新报出' if t2['new_today'] else ''}）。中证全指连续 5 天站回 60 日线或市场底确认后解除。"
+                 + (f"现在已连续站上 {t2.get('above_ma60_days', 0)} 天（要 5 天）" if t2.get("above_ma60_days") else
+                    f"现在在 60 日线下方，还要涨 {pct(t2.get('index_to_ma60'), 1)} 才回到 60 日线") + "。")
     else:
         L.append(f"- 第二档·趋势转坏：未出现（现在距近 120 日高点 {pct(t2['dd120_now'])}，站上 20 日线的个股 {pct(t2['above20_now'], 0)}）")
+    rm = t.get("rally_min", 0.20)
     if t["tier1_mainline_overheat"]:
-        L.append("- **第一档·主线过热**：" + "、".join(f"{x['name']}（热度 {num(x['heat'])}）" for x in t["tier1_mainline_overheat"]))
+        L.append("- **第一档·主线过热**：" + "、".join(f"{x['name']}（热度 {num(x['heat'])}，比近 60 日低点高 {pct(x.get('rally60'), 0)}）"
+                                                for x in t["tier1_mainline_overheat"]))
     else:
-        L.append("- 第一档·主线过热：无")
+        L.append(f"- 第一档·主线过热：无（要同时满足：是主线、热度 ≥ 0.90、比近 60 日低点高 {rm:.0%} 以上）")
+    if t.get("mainline_warm"):
+        L.append("- 偏热（热度 ≥ 0.90，但比近 60 日低点高不到 " + f"{rm:.0%}，不算顶部提示）：" +
+                 "、".join(f"{x['name']}（热度 {num(x['heat'])}，比低点高 {pct(x.get('rally60'), 0)}）" for x in t["mainline_warm"]))
     L += [f"- 大盘热度：{num(t['market_heat'])}（近一年各项分位的平均，1 为最热）；按近五年算 {num(t['market_heat_5y'])}"
           f"{'，**大级别过热**' if t['big_overheat'] else ''}。大盘最热时历史上多半还会再涨一段，不当卖点。",
-          f"- {REC_TOP1}", f"- {REC_TOP2}", f"- {REC_NOTE}", "",
+          *[f"- {x}" for x in t.get("records", [REC_TOP1, REC_TOP2, REC_NOTE])], "",
           "## 三、主线（只描述现状）", ""]
     fl = rep.get("flows") or {}
     if rep["mainlines"]["current"]:
-        L += ["| 主线 | 阶段 | 已持续 | 20 日涨幅 | 成交占比 | 站上 20 日线 | 热度 | 龙头 |", "|---|---|---|---|---|---|---|---|"]
+        L += ["| 主线 | 阶段 | 已持续 | 20 日涨幅 | 比 60 日低点 | 成交占比 | 站上 20 日线 | 热度 | 龙头 |", "|---|---|---|---|---|---|---|---|---|"]
         for x in rep["mainlines"]["current"]:
-            L.append(f"| {x['name']} | {x['stage']} | {int(x['days'] or 0)} 天 | {pct(x['r20'], 1, True)} | {pct(x['amt_share5'])} | "
-                     f"{pct(x['above20'], 0)} | {num(x['heat'])} | {x['leader'] or '—'} |")
+            fl_ = f"（{x['flag']}）" if x.get("flag") else ""
+            L.append(f"| {x['name']}{fl_} | {x['stage']} | {int(x['days'] or 0)} 天 | {pct(x['r20'], 1, True)} | {pct(x.get('rally60'), 0, True)} | "
+                     f"{pct(x['amt_share5'])} | {pct(x['above20'], 0)} | {num(x['heat'])} | {x['leader'] or '—'} |")
+        neg = [x for x in rep["mainlines"]["current"] if (x.get("r20") or 0) < 0]
+        if neg:
+            L += ["", "主线是当下相对最强的行业，不一定在涨：" + "、".join(f"{x['name']} 20 日 {pct(x['r20'], 1, True)}" for x in neg) + "。"]
     else:
         L.append("今天没有认定的主线。")
     L += ["", "强度前 10 的行业：" + "、".join(f"{x['name']}（20 日 {pct(x['r20'], 1, True)}）" for x in rep["mainlines"]["strength_top10"]), ""]
@@ -439,6 +568,7 @@ def render(rep: dict) -> str:
               + f"主线新进 {'、'.join(vp['mainlines_new']) or '无'}，移出 {'、'.join(vp['mainlines_gone']) or '无'}", ""]
     L += [
           "## 四、赚钱效应和大势（只描述现状）", "",
+          *index_lines(rep),
           f"- 中证全指 {num(br['index_close'])}，今天 {pct(br['index_r1'], 2, True)}，5 日 {pct(br['index_r5'], 1, True)}；"
           f"相对 60 日线 {pct(br['index_vs_ma60'], 1, True)}，相对 250 日线 {pct(br['index_vs_ma250'], 1, True)}；成交额 {num(br['amount_yi'], 0)} 亿{'（到行情时间为止的累计）' if rep.get('provisional') else ''}",
           f"- 赚钱效应：{br['money_effect']}（个股 20 日涨幅中位数 {pct(br['median_r20'], 1, True)}；站上 20 日线 {pct(br['above20'], 0)}、"
@@ -491,6 +621,22 @@ def weekly(day: pd.Timestamp, status: dict) -> tuple[dict, str]:
     L += ["", "## 主线变化", "", f"- 本周末的主线：{'、'.join(sorted(b)) or '无'}",
           f"- 新进：{'、'.join(sorted(b - a)) or '无'}；移出：{'、'.join(sorted(a - b)) or '无'}", ""]
     rep["mainlines_end"], rep["new"], rep["removed"] = sorted(b), sorted(b - a), sorted(a - b)
+    if last.get("indices"):
+        L += ["## 主要指数本周", "", "| 指数 | 收盘 | 本周涨跌 | 相对 60 日线 | 相对 250 日线 |", "|---|---|---|---|---|"]
+        for x in last["indices"]:
+            L.append(f"| {x['name']} | {num(x['close'])} | {pct(x.get('wtd'), 1, True)} | {pct(x.get('vs_ma60'), 1, True)} | {pct(x.get('vs_ma250'), 1, True)} |")
+        L.append("")
+        rep["indices"] = last["indices"]
+    wk = last.get("week") or {}
+    if wk:
+        L += [f"## 行业本周涨跌（申万二级，{wk['since']} 收盘到 {wk['through']} 收盘）", "",
+              "- 涨得最多：" + "、".join(f"{x['name']} {pct(x['ret'], 1, True)}" for x in wk["top"]),
+              "- 跌得最多：" + "、".join(f"{x['name']} {pct(x['ret'], 1, True)}" for x in wk["bottom"]), ""]
+        rep["week"] = wk
+    tp = last.get("top") or {}
+    L += ["## 本周末的顶底", "",
+          f"- 底部：{last['bottom']['stage']}；第二档·趋势转坏：{'生效中' if tp.get('tier2_trend_break', {}).get('active') else '未出现'}；"
+          f"第一档·主线过热：{'、'.join(x['name'] for x in tp.get('tier1_mainline_overheat', [])) or '无'}；大盘热度 {num(tp.get('market_heat'))}", ""]
     if status.get("fails"):
         L.append("没取到：" + "；".join(status["fails"]))
     return rep, "\n".join(L) + "\n"
