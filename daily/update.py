@@ -36,6 +36,7 @@ def main():
     a = ap.parse_args()
     now = F.now_bj()
     day = pd.Timestamp(a.date) if a.date else pd.Timestamp(now.date())
+    (F.CACHE / ".updated").unlink(missing_ok=True)       # 标记只表示“这一次更新过原始数据”，先清掉缓存里带来的旧标记
     if a.mode == "close_backup":
         # 备用的盘后：16:35 那次已经写出完整的当天盘后摘要就不再跑；没跑、失败或数据不全才补跑
         p = OUT / f"{day:%Y-%m-%d}_close.json"

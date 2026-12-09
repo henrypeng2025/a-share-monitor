@@ -51,6 +51,7 @@ jobs:
           key: ashare-raw-v1-none
           restore-keys: ashare-raw-v1-
           fail-on-cache-miss: true
+      - run: rm -f data/cache/.updated
       - name: Update and digest
         run: |
           if [ -n "${{ inputs.date }}" ]; then
