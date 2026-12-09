@@ -1,0 +1,51 @@
+{
+ "freq_2010_2015": {
+  "修复": 0.526,
+  "发酵": 0.199,
+  "退潮": 0.125,
+  "高潮": 0.082,
+  "冰点": 0.067
+ },
+ "heldout": {
+  "E1_5日": {
+   "days_flag": 218,
+   "days_other": 1238,
+   "mean_flag": 0.0089,
+   "mean_other": 0.0045,
+   "diff": 0.0044,
+   "p": 0.19,
+   "passed": false
+  },
+  "冰点_5日": {
+   "days_flag": 98,
+   "days_other": 1358,
+   "mean_flag": 0.0055,
+   "mean_other": 0.0051,
+   "diff": 0.0004
+  },
+  "高潮_5日": {
+   "days_flag": 120,
+   "days_other": 1336,
+   "mean_flag": 0.0117,
+   "mean_other": 0.0046,
+   "diff": 0.0071
+  },
+  "E1_10日": {
+   "days_flag": 218,
+   "days_other": 1238,
+   "mean_flag": 0.0116,
+   "mean_other": 0.0098,
+   "diff": 0.0018
+  }
+ },
+ "ref_2016_now": {
+  "E1_5日": {
+   "days_flag": 381,
+   "days_other": 2269,
+   "mean_flag": 0.0112,
+   "mean_other": -0.0006,
+   "diff": 0.0118,
+   "p": 0.0
+  }
+ }
+}
