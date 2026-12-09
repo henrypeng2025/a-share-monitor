@@ -4,7 +4,7 @@
 
 | 文件 | 标签页 | 最近备份 |
 |---|---|---|
-| 设计说明书.pdf / .txt | 主标签页 | v0.14，2026-12-09（文档 rev 104） |
+| 设计说明书.pdf / .txt | 主标签页 | v0.15，2026-12-09（文档 rev 109） |
 | 判定规则.pdf / .txt | 判定规则 | v0.10，2026-12-09（文档 rev 39） |
 
 在线文档：https://claude.ai/artifact/XVjVHPBmniSrZZuXUeVjdr
