@@ -5,16 +5,12 @@ name: probe
 # 什么时候跑：
 #   - 推送了 probe/ 下的改动、requirements.txt 或本文件
 #   - 在 GitHub 网页的 Actions 页面手动点 Run workflow
-#   - 测试期间的两个定时（北京时间工作日 14:25 盘中、18:10 收盘后），用来分别测实时接口和收盘数据。
-#     数据测试结束后删掉 schedule 这一段。
+#   （测试期间的两个定时已在 2026-12-09 删掉：数据测试结束了。）
 on:
   push:
     branches: [main]
     paths: ["probe/**", "requirements.txt", ".github/workflows/probe.yml"]
   workflow_dispatch:
-  schedule:
-    - cron: "25 6 * * 1-5"
-    - cron: "10 10 * * 1-5"
 permissions:
   contents: write
 concurrency:

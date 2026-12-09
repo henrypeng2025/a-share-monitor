@@ -1,12 +1,15 @@
 """定时采集的闸门：按北京时间判断这一次定时要不要真的运行、跑哪一种、要不要先等一会儿（只用标准库）。
 
 为什么要有它：GitHub 的定时经常晚几十分钟到两小时，还会整次漏掉。
-2026-12-09 实测：定在北京 14:25 的一次 16:23 才启动；定在 16:35、17:20 的两次一小时后都没启动。
-所以 daily.yml 把启动时间排得很密，每次启动先到这里判断；不该跑的十几秒就结束。
+2026-12-09 实测：定在北京 14:25 的一次 16:23 才启动；定在 16:35、17:20 的两次一直没启动；
+改成每 10 分钟一次以后，头一个多小时里一次也没启动。
+所以 daily.yml 把启动时间排得很密，时段放得很宽，每次启动先到这里判断；不该跑的十几秒就结束。
+只要上午 9 点到下午 2 点之间有一次定时真的启动了，当天的盘中和盘后就都有着落：
+那一次等到 13:50 跑盘中，跑完由它自己再发起一次盘后（等到 16:20 取数），不再靠后面的定时。
 
 时段（北京时间）：
-  盘中  周一至周五 11:35–14:12  今天还没有盘中摘要就跑；13:50 之前启动的先等到 13:50 再取行情
-  盘后  周一至周五 15:05–24:00  今天还没有完整的盘后摘要就跑；16:20 之前启动的先等到 16:20
+  盘中  周一至周五 09:00–14:12  今天还没有盘中摘要就跑；13:50 之前启动的先等到 13:50 再取行情
+  盘后  周一至周五 14:12–24:00  今天还没有完整的盘后摘要就跑；16:20 之前启动的先等到 16:20
   补跑  周二至周六 00:00–08:30  前一天的盘后摘要还没有或不完整就补跑（腾讯行情到次日开盘前都还是前一天的收盘数）
   周报  周日       08:00–17:45  今天还没有本周摘要就跑
 休市日：update.py 按交易日历认定休市后写 results/daily/status.json，当天其余各次到这里直接结束。
@@ -16,8 +19,8 @@
   - 最近 90 分钟里失败 3 次以上先停一停；
   - 盘后摘要不完整时隔 30 分钟再重跑，最多 4 次。
 
-用法：python tools/should_run.py --event <事件名> [--mode ...] [--date ...] [--repo owner/name] [--run-id N]
-输出（写入 $GITHUB_OUTPUT，同时打印）：run=true|false、mode、date、until（要等到的时刻，Unix 秒；0 = 不等）、reason
+用法：python tools/should_run.py --event <事件名> [--mode ...] [--date ...] [--until HH:MM] [--auto true] [--repo owner/name] [--run-id N]
+输出（写入 $GITHUB_OUTPUT，同时打印）：run=true|false、mode、date、until（要等到的时刻，Unix 秒；0 = 不等）、auto、reason
 """
 from __future__ import annotations
 
@@ -35,8 +38,8 @@ T = dt.time
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "results" / "daily"
 
-INTRADAY_FROM, INTRADAY_AT, INTRADAY_TO = T(11, 35), T(13, 50), T(14, 12)
-CLOSE_FROM, CLOSE_AT = T(15, 5), T(16, 20)
+INTRADAY_FROM, INTRADAY_AT, INTRADAY_TO = T(9, 0), T(13, 50), T(14, 12)
+CLOSE_AT = T(16, 20)             # 盘后时段从盘中时段结束（14:12）起算
 LATE_TO = T(8, 30)
 WEEKLY_FROM, WEEKLY_TO = T(8, 0), T(17, 45)
 RETRY_GAP_MIN = 30        # 盘后摘要不完整时，隔多久再重跑
@@ -99,9 +102,17 @@ def want_close(day: dt.date, now: dt.datetime, out: Path, until: int) -> dict:
     return {"run": True, **base, "until": 0, "reason": f"{day} 的盘后摘要只到 {j.get('data_through')}，重跑"}
 
 
-def decide(event: str, mode: str, date: str, now: dt.datetime, out: Path = OUT) -> dict:
+def decide(event: str, mode: str, date: str, now: dt.datetime, out: Path = OUT, until: str = "") -> dict:
     if event != "schedule":
-        return {"run": True, "mode": mode or "close", "date": date or "", "until": 0, "reason": "手动触发，直接运行"}
+        u = 0
+        if until:
+            try:
+                hh, mm = until.split(":")
+                u = at(now.date(), T(int(hh), int(mm)))
+            except ValueError:
+                u = 0
+        return {"run": True, "mode": mode or "close", "date": date or "", "until": u,
+                "reason": "手动或接力触发" + (f"，等到 {until}" if u else "，直接运行")}
     today, t, wd = now.date(), now.time(), now.weekday()
     if wd == 6:
         if WEEKLY_FROM <= t <= WEEKLY_TO:
@@ -128,7 +139,7 @@ def decide(event: str, mode: str, date: str, now: dt.datetime, out: Path = OUT) 
         until = at(today, INTRADAY_AT) if t < INTRADAY_AT else 0
         return {"run": True, "mode": "intraday", "date": today.isoformat(), "until": until,
                 "reason": "今天还没有盘中摘要" + ("，先等到 13:50" if until else "")}
-    if t >= CLOSE_FROM:
+    if t > INTRADAY_TO:
         return want_close(today, now, out, at(today, CLOSE_AT) if t < CLOSE_AT else 0)
     return {"run": False, "reason": f"北京 {now:%a %H:%M} 不在任何采集时段"}
 
@@ -155,7 +166,7 @@ def other_runs(repo: str, run_id: str, now_utc: dt.datetime) -> str | None:
             age = (now_utc - dt.datetime.fromisoformat(x["created_at"].replace("Z", "+00:00"))).total_seconds() / 60
         except Exception:  # noqa: BLE001
             continue
-        if x.get("status") in ACTIVE and 1.5 <= age <= 300:
+        if x.get("status") in ACTIVE and 1.5 <= age <= 360:
             return f"已经有一次在跑或在等（{age:.0f} 分钟前启动）"
         if x.get("conclusion") == "failure" and age <= FAIL_WINDOW_MIN:
             fails += 1
@@ -171,16 +182,19 @@ def main() -> int:
     ap.add_argument("--date", default="")
     ap.add_argument("--repo", default="")
     ap.add_argument("--run-id", default="")
+    ap.add_argument("--until", default="")      # 手动或接力触发时：等到北京时间 HH:MM 再跑
+    ap.add_argument("--auto", default="")       # 手动或接力触发时：true = 按定时的规矩跑（行情不对就报错、已有就不重复）
     a = ap.parse_args()
     v = os.environ.get("MONITOR_NOW_UTC", "").strip()
     now_utc = dt.datetime.fromisoformat(v.replace("Z", "+00:00")) if v else dt.datetime.now(dt.timezone.utc)
-    d = decide(a.event, a.mode, a.date, now_utc.astimezone(BJ))
+    d = decide(a.event, a.mode, a.date, now_utc.astimezone(BJ), until=a.until)
     if d["run"] and a.event == "schedule":
         why = other_runs(a.repo, a.run_id, now_utc)
         if why:
             d = {"run": False, "reason": why}
     lines = [f"run={'true' if d['run'] else 'false'}", f"mode={d.get('mode', '')}", f"date={d.get('date', '')}",
-             f"until={d.get('until', 0)}", f"reason={d['reason']}"]
+             f"until={d.get('until', 0)}", f"auto={'true' if (a.event == 'schedule' or a.auto == 'true') else 'false'}",
+             f"reason={d['reason']}"]
     print(f"北京时间 {now_utc.astimezone(BJ):%Y-%m-%d %a %H:%M}")
     print("\n".join(lines))
     out = os.environ.get("GITHUB_OUTPUT")

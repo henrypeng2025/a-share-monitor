@@ -6,7 +6,7 @@
   close_backup  手动补跑用：当天盘后摘要已经完整就不跑，否则跑一次盘后
   weekly    周日：刷新申万行业归属和行业名称，写本周摘要
   --strict  定时启动时加上：行情日期不对或太旧就报错退出（让后面的时间点重跑），手动试跑不加
-什么时候跑由 tools/should_run.py 判断（GitHub 的定时不准，启动时间排得很密）。
+什么时候跑由 tools/should_run.py 判断（GitHub 的定时不准，启动时间排得很密；盘中跑完会接力发起盘后）。
 休市日写 results/daily/status.json 后退出，当天其余各次不再启动，报告任务也据此知道今天休市。
 原始数据只在 Actions 缓存里；仓库里只放 results/daily/ 下的汇总。
 """

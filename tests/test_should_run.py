@@ -18,12 +18,15 @@ def run():
         out = Path(td)
         d = lambda s: S.decide("schedule", "", "", bj(s), out)
         # 2026-12-10 是周四
-        assert d("2026-12-10 10:30")["run"] is False
+        assert d("2026-12-10 08:40")["run"] is False
+        x = d("2026-12-10 09:05")
+        assert x["run"] and x["mode"] == "intraday" and x["until"] == S.at(dt.date(2026, 12, 10), dt.time(13, 50)), x
         x = d("2026-12-10 11:40")
         assert x["run"] and x["mode"] == "intraday" and x["until"] == S.at(dt.date(2026, 12, 10), dt.time(13, 50)), x
         x = d("2026-12-10 13:55")
         assert x["run"] and x["mode"] == "intraday" and x["until"] == 0, x
-        assert d("2026-12-10 14:30")["run"] is False
+        x = d("2026-12-10 14:30")                               # 盘中时段过了：直接排盘后，等到 16:20
+        assert x["run"] and x["mode"] == "close" and x["until"] == S.at(dt.date(2026, 12, 10), dt.time(16, 20)), x
         (out / "2026-12-10_intraday.json").write_text("{}")
         assert d("2026-12-10 13:55")["run"] is False
         x = d("2026-12-10 15:10")
@@ -64,7 +67,10 @@ def run():
         assert d("2027-02-11 15:30")["run"] is True
         # 手动
         x = S.decide("workflow_dispatch", "weekly", "", bj("2026-12-10 03:00"), out)
-        assert x["run"] and x["mode"] == "weekly"
+        assert x["run"] and x["mode"] == "weekly" and x["until"] == 0
+        # 接力：盘中跑完后发起的盘后，等到 16:20
+        x = S.decide("workflow_dispatch", "close", "2026-12-10", bj("2026-12-10 13:58"), out, until="16:20")
+        assert x["run"] and x["mode"] == "close" and x["until"] == S.at(dt.date(2026, 12, 10), dt.time(16, 20)), x
     print("should_run 自测通过")
 
 

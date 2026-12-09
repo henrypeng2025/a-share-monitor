@@ -2,25 +2,27 @@ name: daily
 # 每个交易日采集数据、算出各项状态，写数据摘要和报告草稿到 results/daily/。
 # 原始数据只在 Actions 缓存里（不进公开仓库）。和美股仓库完全分开：只读它公开的风险等级，不改它任何东西。
 #
-# GitHub 的定时经常晚几十分钟到两小时，还会整次漏掉（2026-12-09 实测：定在北京 14:25 的一次 16:23 才启动）。
-# 所以启动时间排得很密，每次启动先由 tools/should_run.py 按实际的北京时间判断（时段和理由见该文件）：
-#   盘中  北京 11:35–14:12 之间启动的那一次，等到 13:50 取行情（14:20 的盘中报告用）
-#   盘后  北京 15:05 以后启动的那一次，等到 16:20 取数（18:00 的盘后报告用）；没跑成的由后面的时间点重跑，直到次日 08:30
+# GitHub 的定时经常晚几十分钟到两小时，还会整次漏掉（2026-12-09 实测：定在北京 14:25 的一次 16:23 才启动；
+# 改成每 10 分钟一次以后，头一个多小时一次也没启动）。
+# 所以启动时间排得很密、时段放得很宽，每次启动先由 tools/should_run.py 按实际的北京时间判断（时段和理由见该文件）：
+#   盘中  北京 09:00–14:12 之间启动的那一次，等到 13:50 取行情（14:20 的盘中报告用）；
+#         跑完由它自己再发起一次盘后（接力，不靠后面的定时）
+#   盘后  接力发起的那一次，或北京 14:12 以后启动的那一次，等到 16:20 取数（18:00 的盘后报告用）；
+#         没跑成的由后面的时间点重跑，直到次日 08:30
 #   周报  周日北京 08:00–17:45
 # 不该跑的那些次只做判断，十几秒就结束；休市日由脚本认定后写 results/daily/status.json。
 on:
   schedule:
-    # 北京 10:02–10:52 每 10 分钟（给延迟留的提前量）
-    - cron: "2,12,22,32,42,52 2 * * 1-5"
-    # 北京 11:02–13:57 每 5 分钟，14:02、14:07 各一次（盘中）
-    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 3-5 * * 1-5"
+    # 北京 09:02–13:57 每 5 分钟，14:02、14:07 各一次（盘中；早到的等到 13:50）
+    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 1-5 * * 1-5"
     - cron: "2,7 6 * * 1-5"
-    # 北京 15:05–19:55 每 10 分钟（盘后）
+    # 北京 14:15–19:55 每 10 分钟（盘后；早到的等到 16:20）
+    - cron: "15,25,35,45,55 6 * * 1-5"
     - cron: "5,15,25,35,45,55 7-11 * * 1-5"
     # 北京 20:33 到次日 07:33 每小时一次（盘后没跑成时补跑）
     - cron: "33 12-23 * * 1-5"
-    # 周日北京 08:13–17:43 每 30 分钟（周报）
-    - cron: "13,43 0-9 * * 0"
+    # 周日北京 08:03–17:53 每 10 分钟（周报）
+    - cron: "3,13,23,33,43,53 0-9 * * 0"
   workflow_dispatch:
     inputs:
       mode:
@@ -33,9 +35,17 @@ on:
         description: "日期 YYYY-MM-DD（留空 = 今天，北京时间）"
         required: false
         default: ""
+      until:
+        description: "等到北京时间 HH:MM 再跑（留空 = 马上跑）"
+        required: false
+        default: ""
+      auto:
+        description: "true = 按定时的规矩跑（行情不对就报错、已有就不重复、盘中跑完接力盘后）"
+        required: false
+        default: "false"
 permissions:
   contents: write
-  actions: read
+  actions: write
 jobs:
   gate:
     runs-on: ubuntu-latest
@@ -45,6 +55,7 @@ jobs:
       mode: ${{ steps.g.outputs.mode }}
       date: ${{ steps.g.outputs.date }}
       until: ${{ steps.g.outputs.until }}
+      auto: ${{ steps.g.outputs.auto }}
     steps:
       - uses: actions/checkout@v4
       - id: g
@@ -53,12 +64,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IN_MODE: ${{ inputs.mode }}
           IN_DATE: ${{ inputs.date }}
-        run: python3 tools/should_run.py --event "${{ github.event_name }}" --mode "$IN_MODE" --date "$IN_DATE" --repo "${{ github.repository }}" --run-id "${{ github.run_id }}"
+          IN_UNTIL: ${{ inputs.until }}
+          IN_AUTO: ${{ inputs.auto }}
+        run: python3 tools/should_run.py --event "${{ github.event_name }}" --mode "$IN_MODE" --date "$IN_DATE" --until "$IN_UNTIL" --auto "$IN_AUTO" --repo "${{ github.repository }}" --run-id "${{ github.run_id }}"
   run:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 330
     concurrency:
       group: ashare-daily
       cancel-in-progress: false
@@ -66,6 +79,7 @@ jobs:
       MODE: ${{ needs.gate.outputs.mode }}
       DAY: ${{ needs.gate.outputs.date }}
       UNTIL: ${{ needs.gate.outputs.until }}
+      AUTO: ${{ needs.gate.outputs.auto }}
     steps:
       - name: Wait until the slot time
         run: |
@@ -88,7 +102,7 @@ jobs:
       - run: rm -f data/cache/.updated
       - name: Update and digest
         run: |
-          strict=""; [ "${{ github.event_name }}" = "schedule" ] && strict="--strict"
+          strict=""; [ "$AUTO" = "true" ] && strict="--strict"
           if [ -n "$DAY" ]; then
             python daily/update.py --mode "$MODE" --date "$DAY" $strict
           else
@@ -112,3 +126,16 @@ jobs:
           git add results/daily data/manual/sw_l2_names.csv 2>/dev/null || git add results/daily
           git commit -m "daily: $MODE $(TZ=Asia/Shanghai date +%F)" || { echo "nothing to commit"; exit 0; }
           for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
+      - name: Relay (start the close run after intraday)
+        # 盘中这一次不管成没成，都接着发起当天的盘后（等到 16:20 取数）。这样盘后不用再指望 GitHub 的定时。
+        if: always() && env.MODE == 'intraday' && env.AUTO == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          day="${DAY:-$(TZ=Asia/Shanghai date +%F)}"
+          if python3 -c "import json,sys; j=json.load(open('results/daily/status.json')); sys.exit(0 if (j.get('date')=='$day' and j.get('trading_day') is False) else 1)" 2>/dev/null; then
+            echo "$day 休市，不接力"; exit 0
+          fi
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/daily.yml/dispatches" \
+            -f ref=main -f 'inputs[mode]=close' -f "inputs[date]=$day" -f 'inputs[until]=16:20' -f 'inputs[auto]=true' \
+            && echo "已接力发起 $day 的盘后" || echo "接力没发出去，盘后靠 14:12 以后的定时"
