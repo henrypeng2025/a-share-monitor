@@ -29,8 +29,9 @@ REC_TOP1 = ("主线过热的历史战绩（要比 60 日低点高 20% 以上）�
             "同一天随机一个行业是 50%（2010–2015 年 40% 对 36%）；提示后 60 个交易日内出现比提示日低 5% 以上价格的占 75%"
             "（随机行业 65%）；提示后 20 天内中位数还会再涨约 4%。")
 RALLY_MIN = 0.20          # 第一档·主线过热：比近 60 个交易日的最低收盘高 20% 以上（判定规则 v0.11）
-INDICES = [("000001", "上证指数"), ("000016", "上证50"), ("000300", "沪深300"), ("000905", "中证500"),
-           ("000852", "中证1000"), ("932000", "中证2000"), ("399006", "创业板指"), ("000688", "科创50"), ("000985", "中证全指")]
+INDICES = [("000001", "上证指数"), ("399001", "深证成指"), ("399006", "创业板指"), ("000016", "上证50"), ("000300", "沪深300"),
+           ("000905", "中证500"), ("000852", "中证1000"), ("932000", "中证2000"), ("000688", "科创50"), ("000985", "中证全指")]
+TX_SYM = {"399001": "sz399001", "399006": "sz399006"}     # 中证官网没有的深市指数：历史用腾讯日线补（第 3 步下载的）
 REC_TOP2 = ("趋势转坏的历史战绩：2010 年以来 10 轮 20% 以上的大跌都报出过，报出时离高点的跌幅中位数约 9%；"
             "平均每年约 1.7 次假警报，假警报之后 60 个交易日平均又涨 5%。")
 REC_NOTE = "两档顶部提示都没达到事先定的过关标准，只作提示。"
@@ -102,10 +103,30 @@ def week_base(dates: pd.DatetimeIndex, d: pd.Timestamp) -> pd.Timestamp | None:
     return prev.max() if len(prev) else None
 
 
+def index_series(code: str) -> pd.Series:
+    """中证官网的日线 + 每天追加的数；深市指数历史不够时用腾讯日线（缓存 misc_index_tx）补上，有重叠时以前者为准。"""
+    s = read_index(code)
+    if len(s) >= 260 or code not in TX_SYM:
+        return s
+    p = CACHE / "misc_index_tx.parquet"
+    if not p.exists():
+        return s
+    x = pd.read_parquet(p)
+    x = x[x["index"].astype(str) == TX_SYM[code]]
+    if not len(x):
+        return s
+    dc = "date" if "date" in x.columns else next(c for c in x.columns if "日期" in str(c))
+    cc = "close" if "close" in x.columns else next(c for c in x.columns if "收盘" in str(c))
+    t = pd.Series(pd.to_numeric(x[cc], errors="coerce").values,
+                  index=pd.to_datetime(x[dc].astype(str).str.slice(0, 10), format="mixed", errors="coerce"))
+    t = t[~t.index.duplicated()].dropna()
+    return s.combine_first(t).sort_index()
+
+
 def indices_table(d: pd.Timestamp) -> list[dict]:
     rows = []
     for code, name in INDICES:
-        s = read_index(code)
+        s = index_series(code)
         s = s[s.index <= d]
         if len(s) < 2:
             continue
@@ -466,8 +487,10 @@ def gap_lines(b: dict) -> list[str]:
     if not g:
         return []
     L = []
-    if g.get("panic_last"):
-        L.append(f"- 最近一次恐慌：{g['panic_last']}；确认市场底要在恐慌后 60 个交易日内，" +
+    if g.get("panic_last") and g.get("panic_window_left") == 59:
+        L.append("- 恐慌条件今天仍成立（中证全指离一年高点跌超 15%，且近 10 个交易日出现过恐慌信号），确认市场底的 60 个交易日窗口跟着往后延")
+    elif g.get("panic_last"):
+        L.append(f"- 最近一次恐慌条件成立：{g['panic_last']}；确认市场底要在这之后 60 个交易日内，" +
                  (f"窗口还剩 {g['panic_window_left']} 个交易日" if g.get("panic_window_left") else "窗口已过，要等下一次恐慌"))
     a, r = g.get("index_to_ma60"), g.get("amount_5_over_20")
     L.append(f"- 第一项还差：中证全指{'已在 60 日线上方' if a is not None and a <= 0 else f'还要涨 {pct(a, 1)} 才回到 60 日线'}；"
