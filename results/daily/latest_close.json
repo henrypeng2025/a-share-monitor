@@ -1,0 +1,251 @@
+{
+ "date": "2026-12-09",
+ "mode": "close",
+ "data_through": "2026-12-09",
+ "status": {
+  "mode": "close",
+  "date": "2026-12-09",
+  "run_beijing": "2026-12-09 15:53",
+  "quote_time": "2026-12-09 15:55",
+  "stocks": {
+   "rows_today": 5222,
+   "codes_quoted": 5225,
+   "amount_today_yi": 14217.2,
+   "amount_prev_day_yi": 15576.0,
+   "prev_day": "2026-12-08",
+   "new_listings": 0
+  },
+  "index": {
+   "rows": 184,
+   "latest": {
+    "000985": "2026-12-09",
+    "000300": "2026-12-09",
+    "000016": "2026-12-09",
+    "000905": "2026-12-09",
+    "000852": "2026-12-09",
+    "932000": "2026-12-08",
+    "000688": "2026-12-09",
+    "000001": "2026-12-09",
+    "399006": "2026-12-09"
+   }
+  },
+  "margin": {
+   "sh_rows": 1,
+   "sz_rows": 0
+  },
+  "etf": {
+   "rows": 0,
+   "days_tried": 1
+  },
+  "fx": {
+   "cnh_last": "2026-12-08",
+   "repo_rows": 746
+  },
+  "fails": []
+ },
+ "bottom": {
+  "stage": "政策底已现",
+  "drawdown_52w": -0.2579,
+  "panic_within_60d": true,
+  "confirm_today": false,
+  "policy_bottom_last": "2026-10-19",
+  "policy_pre_low": 5282.71,
+  "second_dip": true,
+  "market_bottom_last": "2024-09-27",
+  "record": "市场底的历史战绩：2016 年以来确认 22 次，60 个交易日后中证全指上涨的占 77%（平时 50%）；2010–2015 年 14 次，64%（平时 46%），方向一致但次数少、统计上没站稳。"
+ },
+ "top": {
+  "tier1_mainline_overheat": [
+   {
+    "l2": "3405",
+    "name": "白酒Ⅱ",
+    "heat": 0.9192
+   }
+  ],
+  "tier2_trend_break": {
+   "active": true,
+   "last_signal": "2026-07-08",
+   "dd_at_signal": -0.0792,
+   "new_today": false,
+   "last_reset": "2026-06-22",
+   "dd120_now": -0.2509,
+   "below_ma60_days": 107,
+   "above20_now": 0.395
+  },
+  "market_heat": 0.3792,
+  "market_heat_5y": 0.4581,
+  "big_overheat": false,
+  "records": [
+   "主线过热的历史战绩：2016 年以来，提示之后 20 个交易日内先跌 5% 的占 57%，同一天随机一个行业是 53%。",
+   "趋势转坏的历史战绩：2010 年以来 10 轮 20% 以上的大跌都报出过，报出时离高点的跌幅中位数约 9%；平均每年约 1.7 次假警报，假警报之后 60 个交易日平均又涨 5%。",
+   "两档顶部提示都没达到事先定的过关标准，只作提示。"
+  ]
+ },
+ "mainlines": {
+  "current": [
+   {
+    "l2": "3405",
+    "name": "白酒Ⅱ",
+    "stage": "分歧",
+    "days": 1.0,
+    "r20": 0.0266,
+    "amt_share5": 0.0113,
+    "above20": 0.9474,
+    "heat": 0.9192,
+    "leader": "山西汾酒",
+    "leader_streak": 0.0
+   },
+   {
+    "l2": "3301",
+    "name": "白色家电",
+    "stage": "分歧",
+    "days": 1.0,
+    "r20": 0.0842,
+    "amt_share5": 0.0049,
+    "above20": 0.4,
+    "heat": 0.8768,
+    "leader": "长虹美菱",
+    "leader_streak": 4.0
+   },
+   {
+    "l2": "3406",
+    "name": "非白酒",
+    "stage": "分歧",
+    "days": 1.0,
+    "r20": 0.0152,
+    "amt_share5": 0.0024,
+    "above20": 0.6,
+    "heat": 0.7956,
+    "leader": "会稽山",
+    "leader_streak": 3.0
+   },
+   {
+    "l2": "7103",
+    "name": "IT服务Ⅱ",
+    "stage": "分歧",
+    "days": 7.0,
+    "r20": -0.0496,
+    "amt_share5": 0.0494,
+    "above20": 0.6911,
+    "heat": 0.6912,
+    "leader": "华胜天成",
+    "leader_streak": 0.0
+   }
+  ],
+  "strength_top10": [
+   {
+    "name": "白酒Ⅱ",
+    "r5": 0.0372,
+    "r20": 0.0266
+   },
+   {
+    "name": "白色家电",
+    "r5": 0.0596,
+    "r20": 0.0842
+   },
+   {
+    "name": "非白酒",
+    "r5": 0.0446,
+    "r20": 0.0152
+   },
+   {
+    "name": "调味发酵品Ⅱ",
+    "r5": 0.0142,
+    "r20": 0.0096
+   },
+   {
+    "name": "饰品",
+    "r5": 0.0208,
+    "r20": -0.0303
+   },
+   {
+    "name": "小家电",
+    "r5": -0.0032,
+    "r20": 0.0004
+   },
+   {
+    "name": "饮料乳品",
+    "r5": 0.0047,
+    "r20": -0.0287
+   },
+   {
+    "name": "化妆品",
+    "r5": 0.016,
+    "r20": -0.0247
+   },
+   {
+    "name": "城商行Ⅱ",
+    "r5": 0.0065,
+    "r20": 0.0113
+   },
+   {
+    "name": "计算机设备",
+    "r5": 0.0047,
+    "r20": -0.0312
+   }
+  ]
+ },
+ "breadth": {
+  "money_effect": "逆风",
+  "median_r20": -0.1034,
+  "above20": 0.395,
+  "above60": 0.1732,
+  "above250": 0.1197,
+  "new_high_minus_low_60": 0.0021,
+  "strong_follow_5d": -0.028,
+  "background": "逆风",
+  "market_state": "下降",
+  "index_close": 4962.11,
+  "index_r1": -0.0066,
+  "index_r5": -0.0219,
+  "index_vs_ma60": -0.0591,
+  "index_vs_ma250": -0.162,
+  "amount_yi": 14217.1737
+ },
+ "short": {
+  "limit_up": 55.0,
+  "limit_up_pct250": 0.324,
+  "limit_down": 12.0,
+  "limit_down_pct250": 0.546,
+  "broken_rate": 0.3293,
+  "broken_rate_pct250": 0.588,
+  "max_streak": 5.0,
+  "max_streak_pct250": 0.53,
+  "yday_limit_up_avg_ret": 0.0088
+ },
+ "funds": {
+  "etf_as_of": "2026-12-08",
+  "net_sub_5d_ratio": {
+   "大盘": 0.045,
+   "中盘": 0.0118,
+   "小盘": 0.0078,
+   "成长": 0.0329
+  },
+  "support_large_recent": false,
+  "support_small_recent": false
+ },
+ "risk": {
+  "level": "正常",
+  "triggered_today": [],
+  "values": {
+   "跌停家数": 12.0,
+   "单日跌超9%家数": 20.0,
+   "离岸人民币5日变化": 0.0017,
+   "FR007减FDR007_bp": null,
+   "中证2000相对沪深300_5日": null,
+   "融资余额5日变化": -0.0042
+  },
+  "not_connected": [
+   "DR007 减 7 天逆回购利率（政策利率历史未接入）",
+   "美股系统的风险等级（未接入）"
+  ]
+ },
+ "data": {
+  "stocks_market_daily": "2026-12-09",
+  "index_000985": "2026-12-09",
+  "margin": "2026-12-08",
+  "etf_sse": "2026-12-08",
+  "cnh": "2026-12-08",
+  "fails": []
+ }
+}
