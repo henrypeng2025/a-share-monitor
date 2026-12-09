@@ -82,6 +82,10 @@ def stock_flags(df: pd.DataFrame) -> pd.DataFrame:
     z = df["zt"].astype(int)
     brk = (z == 0).groupby(code).cumsum()
     df["streak"] = z.groupby([code, brk]).cumsum()
+    # 连续跌停天数（冲击评估用：连着跌停的卖不出去）
+    dz = df["dt"].astype(int)
+    brk2 = (dz == 0).groupby(code).cumsum()
+    df["dt_streak"] = dz.groupby([code, brk2]).cumsum()
 
     # 均线、新高新低、区间收益（用后复权价）
     for n in (20, 60, 250):
@@ -116,6 +120,8 @@ def market_daily(df: pd.DataFrame) -> pd.DataFrame:
         "touch": grp["zt_touch"].sum(),
         "H": grp["streak"].max(),
         "down9": grp.apply(lambda x: (x["ret"] <= -0.09).sum()),
+        "D2": grp.apply(lambda x: (x["dt_streak"] >= 2).sum()),           # 连续两天以上跌停的家数
+        "down_share": grp.apply(lambda x: (x["ret"] < 0).mean()),         # 下跌家数占比
         "amount": df.groupby("date")["amount"].sum(),                     # 全部 A 股的成交额
         "float_mv": (df["float_shares"] * df["close"]).groupby(df["date"]).sum(min_count=1),
     })

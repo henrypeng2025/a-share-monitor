@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "validate"))
 from states import CACHE, etf_groups, policy_events, read_index, read_margin  # noqa: E402
 from top_tiers import W1, market_heat, pct_rank  # noqa: E402
+import shock_depth as SD  # noqa: E402
 
 OUT = ROOT / "results" / "daily"
 MODE_CN = {"close": "盘后", "intraday": "盘中", "weekly": "周报"}
@@ -35,6 +36,11 @@ TX_SYM = {"399001": "sz399001", "399006": "sz399006"}     # 中证官网没有�
 REC_TOP2 = ("趋势转坏的历史战绩：2010 年以来 10 轮 20% 以上的大跌都报出过，报出时离高点的跌幅中位数约 9%；"
             "平均每年约 1.7 次假警报，假警报之后 60 个交易日平均又涨 5%。")
 REC_NOTE = "两档顶部提示都没达到事先定的过关标准，只作提示。"
+REC_DEEPEN = ("“跌满 10% 并得到确认”这条规则检验没过关：已结束的 19 轮里，及时报出的 14 轮有 7 轮最终跌满 20%，"
+              "没报出的 5 轮有 2 轮，分不出深浅。所以不作提示，上面三项只是事实。")
+REC_SHOCK = ("冲击之后没有稳定规律：2010 年以来 59 段冲击，之后 20 个交易日先跌 5% 的 23 段、先涨 5% 的 22 段、都没碰到的 14 段；"
+             "发生在早段还是晚段、三天内有没有收复一半，都分不出之后的涨跌（两条检验都没过关）。"
+             "有一条事实：冲击日之后 20 个交易日内，收盘再低于冲击日收盘的占 81%。")
 
 
 def pct(x, d=1, sign=False):
@@ -67,13 +73,15 @@ def tier2_state(idx: pd.Series, m: pd.DataFrame, mb: pd.Series) -> dict:
     cond = below3 & (dd120 <= -0.05) & (m["above20"] < 0.40)
     above5 = (idx > ma60).rolling(5).sum() == 5
     armed, active, last_sig, last_reset = True, False, None, None
+    hist_active = []
     for i, d in enumerate(idx.index):
         if not armed and (above5.iloc[i] or bool(mb.iloc[i])):
             armed, active, last_reset = True, False, d
         if armed and cond.iloc[i]:
             armed, active, last_sig = False, True, d
+        hist_active.append(active)
     d = idx.index[-1]
-    return {"active": active, "last_signal": f"{last_sig:%Y-%m-%d}" if last_sig is not None else None,
+    return {"active": active, "_hist": hist_active, "last_signal": f"{last_sig:%Y-%m-%d}" if last_sig is not None else None,
             "dd_at_signal": f(dd120[last_sig]) if last_sig is not None else None,
             "new_today": bool(active and last_sig == d),
             "last_reset": f"{last_reset:%Y-%m-%d}" if last_reset is not None else None,
@@ -189,6 +197,122 @@ def flows(day: pd.Timestamp, l2n: dict) -> dict:
     return {"amount_share_up": [{"name": nm(r), "share": f(r.amt_share), "vs_prev5": f(r.d_share)} for r in t.nlargest(5, "d_share").itertuples()],
             "top_ret": [{"name": nm(r), "ret": f(r.ret)} for r in t.nlargest(5, "ret").itertuples()],
             "bottom_ret": [{"name": nm(r), "ret": f(r.ret)} for r in t.nsmallest(5, "ret").itertuples()]}
+
+
+def decline_block(idx: pd.Series, mm: pd.DataFrame, bal: pd.Series, mb: pd.Series, shock: pd.Series) -> dict:
+    """这一轮下跌的位置和历史对照表（判定规则第 11 节）。表是事实，每天用最新数据重算。"""
+    ix = idx[idx.index >= SD.H0]
+    off = len(idx) - len(ix)
+    v = ix.values
+    rs = SD.rounds(ix)
+    fin = [r for r in rs if r["finished"]]
+    table = []
+    for x in (10, 15, 20, 25, 30):
+        g = [r for r in fin if r[f"d{x}"] is not None]
+        if not g:
+            continue
+        depth = np.array([r["depth"] for r in g])
+        more = np.array([v[r["t"]] / v[r[f"d{x}"]] - 1 for r in g])
+        days = np.array([r["t"] - r[f"d{x}"] for r in g])
+        table.append({"fallen": x, "rounds": len(g), "final_median": f(np.median(depth)), "final_shallowest": f(depth.max()),
+                      "final_deepest": f(depth.min()), "more_median": f(np.median(more)), "days_to_low_median": f(np.median(days)),
+                      "to20": int((depth <= -0.20).sum()), "to30": int((depth <= -0.30).sum())})
+    out = {"active": False, "table": table, "rounds_finished": len(fin), "record": REC_DEEPEN}
+    cur = rs[-1] if rs and not rs[-1]["finished"] else None
+    if cur is None:
+        last_e = rs[-1]["e"] if rs else 0
+        out["from_recent_high"] = f(v[-1] / v[last_e:].max() - 1)          # 上一轮结束以来的高点算起
+        return out
+    p, t = cur["p"], cur["t"]
+    reached = {str(x): f"{ix.index[cur[f'd{x}']]:%Y-%m-%d}" for x in (10, 15, 20, 25, 30) if cur[f"d{x}"] is not None}
+    parts = SD.deepen_parts(idx, mm["above250"], bal, shock)
+    ma60 = idx.rolling(60).mean()
+    anyc = parts.any(axis=1)
+    sig = None
+    vv = idx.values
+    for j in range(p + off + 1, len(vv)):
+        if vv[j] / vv[p + off] - 1 <= -0.10 and vv[j] < ma60.iloc[j] and not bool(mb.iloc[j]) and bool(anyc.iloc[j]):
+            sig = j
+            break
+    out.update({"active": True, "peak_date": f"{ix.index[p]:%Y-%m-%d}", "peak": f(v[p]), "now": f(v[-1] / v[p] - 1),
+                "deepest": f(cur["depth"]), "deepest_date": f"{ix.index[t]:%Y-%m-%d}", "days_since_peak": int(len(v) - 1 - p),
+                "days_since_deepest": int(len(v) - 1 - t), "rebound_from_low": f(v[-1] / v[t] - 1), "reached": reached,
+                "level": max((int(k) for k in reached), default=None),
+                "confirm_today": {"内部走坏": bool(parts["a"].iloc[-1]), "去杠杆": bool(parts["b"].iloc[-1]), "急跌": bool(parts["c"].iloc[-1])},
+                "rule_first_met": None if sig is None else f"{idx.index[sig]:%Y-%m-%d}",
+                "rule_first_met_depth": None if sig is None else f(vv[sig] / vv[p + off] - 1)})
+    return out
+
+
+def shock_block(idx: pd.Series, mm: pd.DataFrame, st: pd.DataFrame, shock: pd.Series, t2_active_at, ev: pd.DataFrame) -> dict:
+    """冲击评估（判定规则第 11 节）：今天是不是冲击日；最近一段冲击之后 10 个交易日的跟踪。只列事实。"""
+    v = idx.values
+    n = len(v)
+    ret = idx.pct_change()
+    r3 = idx / idx.shift(3) - 1
+    ep = SD.episodes(shock)
+    hist = {}
+    p = ROOT / "results" / "validation" / "shock_depth.json"
+    if p.exists():
+        try:
+            hist = json.loads(p.read_text(encoding="utf-8")).get("history", {})
+        except Exception:  # noqa: BLE001
+            hist = {}
+    today = {"is_shock_day": bool(shock.iloc[-1]),
+             "why": [k for k, ok in (("单日跌 3% 以上", ret.iloc[-1] <= -0.03), ("跌停 200 家以上", mm["D"].iloc[-1] >= 200),
+                                     ("3 个交易日累计跌 6% 以上", r3.iloc[-1] <= -0.06)) if bool(ok)]}
+    out = {"today": today, "active": False, "record": REC_SHOCK, "history": hist}
+    pos = np.flatnonzero(ep.to_numpy())
+    if not len(pos):
+        return out
+    i0 = int(pos[-1])
+    since = n - 1 - i0
+    out["last_episode"] = f"{idx.index[i0]:%Y-%m-%d}"
+    out["days_since"] = int(since)
+    if since > 10:
+        return out
+    c1 = v[i0]
+    ref = max(v[i0 - 1], v[i0 - 3])
+    half = c1 + 0.5 * (ref - c1)
+    after = v[i0 + 1:]
+    first3 = after[:3]
+    if len(first3) and first3.max() >= half and ref > c1:
+        rec = "是"
+    elif len(first3) < 3:
+        rec = "还没到 3 个交易日"
+    else:
+        rec = "否"
+    broke = bool(len(after) and after.min() < c1)
+    again = bool(shock.iloc[i0 + 1:].any())
+    d_now = f(mm["D"].iloc[-1])
+    if broke or again:
+        status = "扩散"
+    elif rec == "是" and (d_now or 0) < 50:
+        status = "已消化"
+    else:
+        status = "消化中"
+    a5 = mm["amount"].iloc[max(0, i0 - 5): i0].mean()
+    dd250 = (idx / idx.rolling(250, min_periods=60).max() - 1).iloc[i0 - 1]
+    pol = []
+    if len(ev):
+        e = ev[(ev["date"] >= idx.index[i0]) & (ev["date"] <= idx.index[-1])]
+        pol = [{"date": f"{r.date:%Y-%m-%d}", "event": str(r.event), "score": int(r.score)} for r in e.itertuples()]
+    g = lambda c: f(mm[c].iloc[i0]) if c in mm.columns else None
+    out.update({"active": True, "day_n": int(since), "status": status,
+                "first_day": {"date": f"{idx.index[i0]:%Y-%m-%d}", "index_ret": f(ret.iloc[i0]), "index_r3": f(r3.iloc[i0]),
+                              "limit_down": g("D"), "limit_down_2days": g("D2"), "down_share": g("down_share"), "down9": g("down9"),
+                              "amount_vs_prev5": f(mm["amount"].iloc[i0] / a5 - 1) if a5 else None,
+                              "shock_drop": f(c1 / ref - 1), "close": f(c1)},
+                "context": {"stage": "早段" if dd250 > -0.15 else "晚段", "from_250d_high_before": f(dd250),
+                            "trend_break_active_before": bool(t2_active_at(i0 - 1)),
+                            "market_state_before": str(st["market_state"].iloc[i0 - 1])},
+                "tracking": {"recovered_half_within_3d": rec, "half_level": f(half), "closed_below_shock_close": broke,
+                             "another_shock_day": again, "now_vs_shock_close": f(v[-1] / c1 - 1),
+                             "limit_down_path": [{"date": f"{idx.index[k]:%m-%d}", "n": f(mm["D"].iloc[k])} for k in range(i0, n)],
+                             "etf_support_since": bool(st["prop_large"].iloc[i0:].fillna(False).any() or st["prop_small"].iloc[i0:].fillna(False).any()),
+                             "policy_events_since": pol},
+                "history_same_stage": hist.get("早段" if dd250 > -0.15 else "晚段")})
+    return out
 
 
 def intraday_log(rep: dict, day: pd.Timestamp) -> dict:
@@ -393,6 +517,7 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     # 顶部提示
     hm = market_heat(idx, mm, mg)
     t2 = tier2_state(idx, mm, st["market_bottom"].fillna(False))
+    t2_hist = t2.pop("_hist")
     cur = mainline_now(d)
     l2n, sn = names_l2(), stock_names()
     mains = cur[cur["is_main"].fillna(False).astype(bool)]
@@ -450,6 +575,9 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
                     "support_large_recent": bool(st["prop_large"].tail(5).fillna(False).any()),
                     "support_small_recent": bool(st["prop_small"].tail(5).fillna(False).any())}
 
+    shock = SD.shock_flags(idx, mm["D"])
+    rep["decline"] = decline_block(idx, mm, bal, st["market_bottom"].fillna(False).astype(bool), shock)
+    rep["shock"] = shock_block(idx, mm, st, shock, lambda k: t2_hist[k], ev)
     rep["indices"] = indices_table(d)
     rep["week"] = industries_week(d, l2n)
     rep["risk"] = risk_alerts(idx, mm, mg, status)
@@ -521,6 +649,64 @@ def index_lines(rep: dict) -> list[str]:
     return L + [""]
 
 
+def shock_lines(rep: dict) -> list[str]:
+    sh = rep.get("shock") or {}
+    if not sh.get("active"):
+        return []
+    fd, cx, tr = sh["first_day"], sh["context"], sh["tracking"]
+    head = "今天是冲击日" if sh["day_n"] == 0 else f"冲击后第 {sh['day_n']} 个交易日：{sh['status']}"
+    yn = lambda b: "是" if b else "否"
+    L = [f"## 冲击评估（{head}）", "",
+         f"- 冲击日 {fd['date']}：中证全指 {pct(fd['index_ret'], 2, True)}（3 个交易日累计 {pct(fd['index_r3'], 1, True)}），"
+         f"跌停 {num(fd['limit_down'], 0)} 家，其中连续两天以上跌停 {num(fd.get('limit_down_2days'), 0)} 家，"
+         f"下跌家数占 {pct(fd.get('down_share'), 0)}，成交额比前 5 日均值 {pct(fd.get('amount_vs_prev5'), 0, True)}；冲击跌幅 {pct(fd['shock_drop'], 1, True)}",
+         f"- 位置：{cx['stage']}（冲击前离一年高点 {pct(cx['from_250d_high_before'], 1, True)}）；趋势转坏当时{'已生效' if cx['trend_break_active_before'] else '未生效'}；"
+         f"市场状态 {cx['market_state_before']}",
+         f"- 跟踪：3 个交易日内收复冲击跌幅的一半——{tr['recovered_half_within_3d']}；收盘跌破过冲击日收盘——{yn(tr['closed_below_shock_close'])}；"
+         f"又出现冲击日——{yn(tr['another_shock_day'])}；现在比冲击日收盘 {pct(tr['now_vs_shock_close'], 1, True)}",
+         "- 跌停家数：" + " → ".join(f"{x['date']} {num(x['n'], 0)}" for x in tr["limit_down_path"]),
+         f"- 稳市资金疑似托底：{'有' if tr['etf_support_since'] else '无'}；冲击以来政策事件表里的事件："
+         + ("；".join(f"{e['date']} {e['event']}（{e['score']:+d}）" for e in tr["policy_events_since"]) or "无")]
+    h = sh.get("history_same_stage")
+    if h:
+        L.append(f"- 历史对照（同样在{cx['stage']}的冲击，{h['n']} 段）：之后 20 个交易日先跌 5% 的 {h['first_down']} 段、先涨 5% 的 {h['first_up']} 段、"
+                 f"都没碰到的 {h['neither']} 段；之后 5、20、60 个交易日涨跌中位数 {pct(h['r5_median'], 1, True)}、{pct(h['r20_median'], 1, True)}、"
+                 f"{pct(h['r60_median'], 1, True)}；20 个交易日内收盘再低于冲击日收盘的占 {pct(h['broke_within20'], 0)}；"
+                 f"10 个交易日内出现 +2 政策事件的 {h['policy_plus2_within10']} 段")
+    L += [f"- {sh['record']}", "- 冲击的类型（外部、政策监管、流动性踩踏、基本面）由报告上网查并标来源，属于主观判断。", ""]
+    return L
+
+
+def shock_idle_line(rep: dict) -> list[str]:
+    sh = rep.get("shock") or {}
+    if sh.get("active") or not sh:
+        return []
+    dc = rep.get("decline") or {}
+    tail = "" if dc.get("active") or dc.get("from_recent_high") is None else f"；中证全指比上一轮下跌结束以来的高点 {pct(dc['from_recent_high'], 1, True)}（跌满 10% 才算新一轮下跌）"
+    return [f"- 冲击评估：近 10 个交易日没有冲击日（最近一次冲击 {sh.get('last_episode', '—')}，{sh.get('days_since', '—')} 个交易日前）{tail}"]
+
+
+def decline_lines(rep: dict) -> list[str]:
+    dc = rep.get("decline") or {}
+    if not dc.get("active"):
+        return []
+    L = ["## 下跌对照（这一轮已跌超 10% 才有这一节）", "",
+         f"- 这一轮：高点 {dc['peak_date']}；最深 {pct(dc['deepest'], 1, True)}（{dc['deepest_date']}）；现在 {pct(dc['now'], 1, True)}，"
+         f"比最深处高 {pct(dc['rebound_from_low'], 1)}，离最深那天 {dc['days_since_deepest']} 个交易日。"
+         "跌满各档的日子：" + "、".join(f"{k}% {v}" for k, v in dc["reached"].items()), "",
+         "| 已经跌满 | 轮数 | 最终跌幅中位数 | 最浅 | 最深 | 之后又跌（中位数） | 到最低点还要几个交易日（中位数） | 最终跌满 20% | 最终跌满 30% |",
+         "|---|---|---|---|---|---|---|---|---|"]
+    for t in dc["table"]:
+        mark = "**" if t["fallen"] == dc.get("level") else ""
+        L.append(f"| {mark}{t['fallen']}%{mark} | {t['rounds']} | {pct(t['final_median'], 0)} | {pct(t['final_shallowest'], 0)} | {pct(t['final_deepest'], 0)} | "
+                 f"{pct(t['more_median'], 0)} | {num(t['days_to_low_median'], 0)} | {t['to20']} 轮 | {t['to30']} 轮 |")
+    L += ["", f"表里是 2010 年以来已结束的 {dc['rounds_finished']} 轮（不含现在这一轮），每行只看跌满这一档的轮次；加粗的是现在这一轮已经跌满的最深一档。样本很少，只当参考。",
+          "- 三项事实（今天）：" + "；".join(f"{k} {'✓' if v else '✗'}" for k, v in dc["confirm_today"].items())
+          + (f"。按“跌满 10% 并得到确认”的规则，这一轮在 {dc['rule_first_met']} 第一次成立，当时已跌 {pct(abs(dc['rule_first_met_depth']), 1)}" if dc.get("rule_first_met") else ""),
+          f"- {dc['record']}", ""]
+    return L
+
+
 def render(rep: dict) -> str:
     mode = MODE_CN[rep["mode"]]
     b, t, br, sh, fu, rk = rep["bottom"], rep["top"], rep["breadth"], rep["short"], rep["funds"], rep["risk"]
@@ -536,6 +722,7 @@ def render(rep: dict) -> str:
               f"成交额 {num(it.get('amount_yi'), 0)} 亿是到这个时刻为止的累计，不能和前一天全天的比；{cmp_}。", ""]
     if rep["data_through"] != rep["date"]:
         L += [f"**注意：中证全指只到 {rep['data_through']}，今天的判断还没算进去。**", ""]
+    L += shock_lines(rep)
     L += ["## 一、底部", "",
           f"- 阶段：**{b['stage']}**（未见底 → 恐慌已现 → 政策底已现 → 市场底确认）",
           f"- 中证全指距 52 周高点：{pct(b['drawdown_52w'])}",
@@ -564,6 +751,7 @@ def render(rep: dict) -> str:
     L += [f"- 大盘热度：{num(t['market_heat'])}（近一年各项分位的平均，1 为最热）；按近五年算 {num(t['market_heat_5y'])}"
           f"{'，**大级别过热**' if t['big_overheat'] else ''}。大盘最热时历史上多半还会再涨一段，不当卖点。",
           *[f"- {x}" for x in t.get("records", [REC_TOP1, REC_TOP2, REC_NOTE])], "",
+          *decline_lines(rep),
           "## 三、主线（只描述现状）", ""]
     fl = rep.get("flows") or {}
     if rep["mainlines"]["current"]:
@@ -608,7 +796,8 @@ def render(rep: dict) -> str:
           "## 七、风险警报", "",
           f"- 档位：**{rk['level']}**" + (f"；今天触发：{'、'.join(rk['triggered_today'])}" if rk["triggered_today"] else ""),
           "- 数值：" + "；".join(f"{k} {fmt_risk(k, v)}" for k, v in rk["values"].items()),
-          ("- 未接入：" + "；".join(rk["not_connected"]) if rk["not_connected"] else "- 各项都已接入"), "",
+          ("- 未接入：" + "；".join(rk["not_connected"]) if rk["not_connected"] else "- 各项都已接入"),
+          *shock_idle_line(rep), "",
           "## 八、数据状态", ""]
     dd = rep["data"]
     g = lambda k: dd[k] or "—"
@@ -656,6 +845,13 @@ def weekly(day: pd.Timestamp, status: dict) -> tuple[dict, str]:
               "- 涨得最多：" + "、".join(f"{x['name']} {pct(x['ret'], 1, True)}" for x in wk["top"]),
               "- 跌得最多：" + "、".join(f"{x['name']} {pct(x['ret'], 1, True)}" for x in wk["bottom"]), ""]
         rep["week"] = wk
+    shocks = sorted({w["shock"]["first_day"]["date"] for w in week if (w.get("shock") or {}).get("active")})
+    dcl = last.get("decline") or {}
+    L += ["## 本周的冲击和下跌位置", "",
+          "- 本周处在冲击评估期里的冲击：" + ("、".join(shocks) + f"（周末状态：{(last.get('shock') or {}).get('status', '—')}）" if shocks else "无"),
+          ("- 这一轮下跌：高点 " + f"{dcl['peak_date']}，最深 {pct(dcl['deepest'], 1, True)}（{dcl['deepest_date']}），周末 {pct(dcl['now'], 1, True)}"
+           if dcl.get("active") else "- 现在不在跌超 10% 的下跌里"), ""]
+    rep["shock_episodes"], rep["decline"] = shocks, dcl
     tp = last.get("top") or {}
     L += ["## 本周末的顶底", "",
           f"- 底部：{last['bottom']['stage']}；第二档·趋势转坏：{'生效中' if tp.get('tier2_trend_break', {}).get('active') else '未出现'}；"
