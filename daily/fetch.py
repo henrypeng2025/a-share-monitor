@@ -221,7 +221,8 @@ def update_margin(day: pd.Timestamp, cal: list[pd.Timestamp], fails: list[str]) 
     old = _read("margin_sh_sse")
     last = pd.to_datetime(old["信用交易日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce").max() if len(old) else day - pd.Timedelta(days=30)
     try:
-        x = retry(lambda: ak.stock_margin_sse(start_date=(last + pd.Timedelta(days=1)).strftime("%Y%m%d"),
+        # 起点往前多取 10 天：区间里没有新数据时接口会报错，重叠部分去重即可
+        x = retry(lambda: ak.stock_margin_sse(start_date=(last - pd.Timedelta(days=10)).strftime("%Y%m%d"),
                                               end_date=day.strftime("%Y%m%d")))
         info["sh_rows"] = _append("margin_sh_sse", x, ["信用交易日期"], "信用交易日期")
     except Exception as e:  # noqa: BLE001
