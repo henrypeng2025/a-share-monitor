@@ -4,7 +4,7 @@
 输出：data/cache/states_daily.parquet
 
 政策事件来自 data/manual/policy_events.csv（第 8 节，初版）；稳市资金来自上交所 ETF 份额（深市没有历史）。
-顶部 T6（主线退潮）和底部“新主线”条件这一版还没接上主线结果。
+主线结果来自 mainline.py（要先运行），用于顶部 T6 和底部“新主线”条件。
 """
 from __future__ import annotations
 
@@ -107,22 +107,62 @@ def etf_groups(idx: pd.Series) -> pd.DataFrame:
     return out.reindex(idx.index)
 
 
-def emotion(m: pd.DataFrame) -> pd.Series:
+EMO_DEFAULT = {"tc_B": 0.40, "ice_PZ": 0.20, "ice_H": 3, "ice_D": 20, "fer_E": 0.01, "fer_H": 4}
+
+
+def mainline_signals(idx: pd.Series) -> pd.DataFrame:
+    """从主线结果（mainline.py）算顶部 T6 和底部“新主线”条件。
+    T6：当前主线中过半处在分歧或退潮，且近 10 个交易日没有新主线进入启动。
+    新主线：近 10 个交易日有新主线出现（成为主线的第 1 天）。"""
+    p = CACHE / "mainline_daily.parquet"
+    out = pd.DataFrame({"T6": False, "new_main": False}, index=idx.index)
+    if not p.exists():
+        return out
+    ml = pd.read_parquet(p, columns=["date", "is_main", "stage", "days_main"])
+    ml = ml[ml["is_main"].fillna(False)]
+    if ml.empty:
+        return out
+    n = ml.groupby("date").size()
+    weak = ml[ml["stage"].isin(["分歧", "退潮"])].groupby("date").size()
+    born = ml[ml["days_main"] == 1].groupby("date").size()
+    n, weak = n.reindex(idx.index).fillna(0), weak.reindex(idx.index).fillna(0)
+    born10 = born.reindex(idx.index).fillna(0).rolling(10, min_periods=1).sum()
+    out["T6"] = (n > 0) & (weak > n / 2) & (born10 == 0)
+    out["new_main"] = born10 > 0
+    return out
+
+
+def emotion_params() -> dict:
+    """判定规则第 4 节的阈值。按频率校准过的值存在 data/manual/emotion_params.json（只看各阶段出现的频率，不看涨跌）。"""
+    p = ROOT / "data" / "manual" / "emotion_params.json"
+    out = dict(EMO_DEFAULT)
+    if p.exists():
+        import json
+        out.update({k: v for k, v in json.loads(p.read_text(encoding="utf-8")).get("params", {}).items() if k in out})
+    return out
+
+
+def emotion(m: pd.DataFrame, prm: dict | None = None) -> pd.Series:
     """第 4 节：按退潮、高潮、冰点、发酵、修复的顺序检查，都不满足保持前一阶段。"""
+    q = dict(EMO_DEFAULT)
+    q.update(prm or {})
     st, prev, hist = [], None, []
-    Z5 = m["Z"].shift(5)
-    for i, (d, r) in enumerate(m.iterrows()):
+    Z5 = m["Z"].shift(5).values
+    cols = ["H", "H5", "E", "B", "PZ", "PV", "D", "Z"]
+    arr = m[cols].to_numpy(dtype=float)
+    for i in range(len(arr)):
+        H, H5, E, B, PZ, PV, D, Z = arr[i]
         recent = hist[-10:]
         cond = None
-        if any(x in ("发酵", "高潮") for x in recent) and (r["H"] <= r["H5"] / 2 or r["E"] <= -0.02) and r["B"] >= 0.40:
+        if any(x in ("发酵", "高潮") for x in recent) and (H <= H5 / 2 or E <= -0.02) and B >= q["tc_B"]:
             cond = "退潮"
-        elif r["PZ"] >= 0.85 and r["PV"] >= 0.80 and r["H"] >= 6:
+        elif PZ >= 0.85 and PV >= 0.80 and H >= 6:
             cond = "高潮"
-        elif r["PZ"] <= 0.20 and (r["D"] >= 20 or r["E"] <= -0.02) and r["H"] <= 3:
+        elif PZ <= q["ice_PZ"] and (D >= q["ice_D"] or E <= -0.02) and H <= q["ice_H"]:
             cond = "冰点"
-        elif 0.50 <= r["PZ"] <= 0.85 and r["H"] >= 4 and r["E"] >= 0.01:
+        elif 0.50 <= PZ <= 0.85 and H >= q["fer_H"] and E >= q["fer_E"]:
             cond = "发酵"
-        elif prev in ("冰点", "退潮") and r["E"] >= 0 and r["Z"] > (Z5.iloc[i] if pd.notna(Z5.iloc[i]) else np.inf):
+        elif prev in ("冰点", "退潮") and E >= 0 and Z > (Z5[i] if not np.isnan(Z5[i]) else np.inf):
             cond = "修复"
         cur = cond or prev
         st.append(cur)
@@ -170,8 +210,9 @@ def market_state(idx: pd.Series, m: pd.DataFrame) -> pd.Series:
     return pd.Series(out, index=idx.index)
 
 
-def tops(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, ev: pd.DataFrame | None = None) -> pd.DataFrame:
-    """第 5 节波段顶部 T1–T5（T6 主线退潮这一版没接上；T7 只提示不计数）。"""
+def tops(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, ev: pd.DataFrame | None = None,
+         ms: pd.DataFrame | None = None) -> pd.DataFrame:
+    """第 5 节波段顶部 T1–T6（T7 只提示不计数）。"""
     t = pd.DataFrame(index=idx.index)
     near = idx >= idx.rolling(60).max() * 0.97
     amt5 = m["amount"].reindex(idx.index).rolling(5).mean()
@@ -194,7 +235,8 @@ def tops(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, ev: pd.DataFrame | N
             if pos < len(idx):
                 cool.iloc[pos: pos + 20] = 1
         t["T5"] = cool.astype(bool)
-    n = t[["T1", "T2", "T3", "T4", "T5"]].fillna(False).sum(axis=1)
+    t["T6"] = ms["T6"] if ms is not None else False
+    n = t[["T1", "T2", "T3", "T4", "T5", "T6"]].fillna(False).sum(axis=1)
     # 过热背景：融资余额 / 流通市值 和 换手率（成交额 / 流通市值）都在 5 年 80% 分位以上（流通市值由个股算）
     hot = pd.Series(False, index=idx.index)
     if "float_mv" in m.columns and len(mg):
@@ -222,7 +264,7 @@ def tops(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, ev: pd.DataFrame | N
 
 
 def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series, i2000: pd.Series,
-            ev: pd.DataFrame | None = None, etf: pd.DataFrame | None = None) -> pd.DataFrame:
+            ev: pd.DataFrame | None = None, etf: pd.DataFrame | None = None, ms: pd.DataFrame | None = None) -> pd.DataFrame:
     """第 5 节波段底部：恐慌 P、确认 C、政策底、市场底、小盘底、二次探底，以及稳市资金托底。"""
     b = pd.DataFrame(index=idx.index)
     dd = idx / idx.rolling(250, min_periods=60).max() - 1
@@ -234,7 +276,7 @@ def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series,
     amt5, amt20 = amt.rolling(5).mean(), amt.rolling(20).mean()
     c1 = (idx > ma60) & (amt5 > amt20 * 1.2)
     c2 = (a20 > 0.60) & (a20.rolling(20).min() < 0.15)
-    c3 = pd.Series(False, index=idx.index)        # 新主线：这一版没有
+    c3 = ms["new_main"] if ms is not None else pd.Series(False, index=idx.index)   # 新主线出现
     if len(mg):
         bal = mg["bal"].reindex(idx.index)
         c4 = (bal > bal.shift(10)) & (bal.shift(10) < bal.shift(30))
@@ -300,13 +342,14 @@ def main():
     mg = read_margin()
     st = pd.DataFrame(index=idx.index)
     mm = m.reindex(idx.index)
-    st["emotion"] = emotion(mm)
+    st["emotion"] = emotion(mm, emotion_params())
     st["money"] = money_effect(mm)
     st["background"] = background(idx, mm)
     st["market_state"] = market_state(idx, mm)
     ev = policy_events()
     etf = etf_groups(idx)
-    st = st.join(tops(idx, mm, mg, ev)).join(bottoms(idx, mm, mg, read_index("000852"), read_index("932000"), ev, etf))
+    ms = mainline_signals(idx)
+    st = st.join(tops(idx, mm, mg, ev, ms)).join(bottoms(idx, mm, mg, read_index("000852"), read_index("932000"), ev, etf, ms))
     st["index"] = idx
     st["ew_index"] = mm["ew_index"]
     st.to_parquet(CACHE / "states_daily.parquet")

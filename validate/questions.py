@@ -243,7 +243,7 @@ def main():
 
     # 报告
     L = ["# 第 3 步检验结果（第一版：问题 1–5）", "", f"样本：{rep['sample']}，{rep['days']} 个交易日。"
-         "只有统计数字。规则按判定规则 v0.5。顶部 T6 和底部“新主线”条件还没接上主线结果；T7 只提示、不计入条数。", "",
+         "只有统计数字。规则按判定规则 v0.5；情绪阶段的阈值按频率校准过（见 emotion_calibration.md）；顶部 T6、底部“新主线”已接上主线结果；T7 只提示、不计入条数。", "",
          PRE_REGISTERED, "## 问题 1：情绪阶段", "",
          "出现频率：" + "，".join(f"{k} {v:.0%}" for k, v in freq.items()), ""]
 
@@ -280,8 +280,12 @@ def main():
         if v.get("n", 0) == 0:
             L.append(f"| {k} | 0 |  | {v.get('base', 0):.0%} |  | 没出现过 |")
         else:
-            L.append(f"| {k} | {v['n']} | {v['hit']:.0%} | {v['base']:.0%} | {v['p']:.3f} | {'**过关**' if v['pass'] else '不过关'} |")
-    L += ["", "各信号出现的日期（每段第一天）：", ""]
+            verdict = '**过关**' if v['pass'] else '不过关'
+            if k in rep["q3_top"]:
+                verdict += "（顶部信号已暂停，只记录）"
+            L.append(f"| {k} | {v['n']} | {v['hit']:.0%} | {v['base']:.0%} | {v['p']:.3f} | {verdict} |")
+    L += ["", "顶部信号按用户 2026-12-09 的决定先从报告里拿掉，等重新设计；这里的数字只记录接上 T6 之后的情况，不作结论。", "",
+          "各信号出现的日期（每段第一天）：", ""]
     for k, v in {**rep["q3_top"], **rep["q3_bottom"]}.items():
         if v.get("dates"):
             L.append(f"- {k}：{', '.join(v['dates'][:40])}{' …' if len(v['dates']) > 40 else ''}")
