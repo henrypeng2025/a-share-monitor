@@ -6,6 +6,7 @@ on:
   schedule:
     - cron: "5 6 * * 1-5"
     - cron: "35 8 * * 1-5"
+    - cron: "20 9 * * 1-5"
     - cron: "35 8 * * 0"
   workflow_dispatch:
     inputs:
@@ -14,7 +15,7 @@ on:
         required: true
         default: close
         type: choice
-        options: [close, intraday, weekly]
+        options: [close, close_backup, intraday, weekly]
       date:
         description: "日期 YYYY-MM-DD（留空 = 今天，北京时间）"
         required: false
@@ -39,6 +40,7 @@ jobs:
           case "${{ github.event.schedule }}" in
             "5 6 * * 1-5")  echo "mode=intraday" >> "$GITHUB_OUTPUT" ;;
             "35 8 * * 1-5") echo "mode=close" >> "$GITHUB_OUTPUT" ;;
+            "20 9 * * 1-5") echo "mode=close_backup" >> "$GITHUB_OUTPUT" ;;
             "35 8 * * 0")   echo "mode=weekly" >> "$GITHUB_OUTPUT" ;;
             *)              echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT" ;;
           esac

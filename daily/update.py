@@ -3,6 +3,7 @@
 用法：python daily/update.py --mode close|intraday|weekly [--date YYYY-MM-DD]
   close     盘后（北京 16:35 左右跑）：追加当天行情和其他数据，存回缓存，写盘后摘要
   intraday  盘中（北京 14:05 左右跑）：用当时的行情算一遍，写盘中摘要；不存回缓存
+  close_backup  备用（北京 17:20 左右）：16:35 那次没跑成或数据不全时补跑一次盘后
   weekly    周日：刷新申万行业归属和行业名称，写本周摘要
 非交易日直接退出。原始数据只在 Actions 缓存里；仓库里只放 results/daily/ 下的汇总。
 """
@@ -30,11 +31,21 @@ def run(script: str, *args: str) -> None:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", required=True, choices=["close", "intraday", "weekly"])
+    ap.add_argument("--mode", required=True, choices=["close", "close_backup", "intraday", "weekly"])
     ap.add_argument("--date", default="")
     a = ap.parse_args()
     now = F.now_bj()
     day = pd.Timestamp(a.date) if a.date else pd.Timestamp(now.date())
+    if a.mode == "close_backup":
+        # 备用的盘后：16:35 那次已经写出完整的当天盘后摘要就不再跑；没跑、失败或数据不全才补跑
+        p = OUT / f"{day:%Y-%m-%d}_close.json"
+        if p.exists():
+            done = json.loads(p.read_text(encoding="utf-8"))
+            if done.get("data_through") == f"{day:%Y-%m-%d}":
+                F.log("今天的盘后摘要已经完整，备用这次不跑")
+                return
+        F.log("今天的盘后摘要没有或不完整，补跑")
+        a.mode = "close"
     fails: list[str] = []
     status: dict = {"mode": a.mode, "date": f"{day:%Y-%m-%d}", "run_beijing": f"{now:%Y-%m-%d %H:%M}"}
     marker = F.CACHE / ".updated"
