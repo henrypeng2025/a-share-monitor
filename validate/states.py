@@ -292,12 +292,15 @@ def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series,
     b["small_bottom"] = sm
     b["drawdown"] = dd
 
-    # 稳市资金：上交所 ETF 份额 5 日变化超过 2%，同时指数当天跌超 1% 或 5 天跌超 3%
+    # 稳市资金：指数当天跌超 1% 或 5 天跌超 3%，同时某组上交所 ETF 近 5 日净申购比例
+    # 高于该组自己过去 250 个交易日的 99% 分位（2026-12-09 由固定的 2% 改为按频率定，判定规则 v0.8）
     r1, r5 = idx.pct_change(), idx.pct_change(5)
     weak = (r1 < -0.01) | (r5 < -0.03)
     for gname, col in (("大盘", "prop_large"), ("小盘", "prop_small")):
         if etf is not None and f"{gname}_5" in etf.columns:
-            b[col] = weak & (etf[f"{gname}_5"] > 0.02)
+            x = etf[f"{gname}_5"]
+            thr = x.rolling(250, min_periods=120).quantile(0.99).shift(1)
+            b[col] = weak & (x > thr) & (x > 0)
         else:
             b[col] = False
     if etf is not None and "大盘_10" in etf.columns:
