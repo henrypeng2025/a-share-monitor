@@ -132,12 +132,15 @@ def risk_alerts(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> dict:
             sp = pd.Series((pd.to_numeric(repo[fr], errors="coerce") - pd.to_numeric(repo[fdr], errors="coerce")).values * 100, index=dd)
             spread = sp[sp.index.notna()].groupby(level=0).last().reindex(idx.index, method="ffill", limit=3)
     i2000, i300 = read_index("932000").reindex(idx.index), read_index("000300").reindex(idx.index)
+    small_name = "中证 2000"
+    if pd.isna(i2000.iloc[-1]):                      # 中证 2000 当天还没公布时，用中证 1000 代替
+        i2000, small_name = read_index("000852").reindex(idx.index), "中证 1000（中证 2000 当天未更新）"
     ex5 = (i2000 / i2000.shift(5)) - (i300 / i300.shift(5))
     bal = mg["bal"].reindex(idx.index, method="ffill", limit=3) if len(mg) else pd.Series(np.nan, index=idx.index)
     bal5 = bal / bal.shift(5) - 1
     stampede = {"跌停超过 1000 家": D > 1000, "5 日内单日跌超 9% 的家数峰值超过 1500": d9.rolling(5).max() > 1500,
                 "离岸人民币 5 日贬值超过 2%": cnh5 > 0.02, "FR007 减 FDR007 连续 3 日高于 80bp": (spread > 80).rolling(3).sum() == 3}
-    alert = {"跌停超过 300 家": D > 300, "中证 2000 相对沪深 300 近 5 日超额低于 −5%": ex5 < -0.05,
+    alert = {"跌停超过 300 家": D > 300, f"{small_name}相对沪深 300 近 5 日超额低于 −5%": ex5 < -0.05,
              "融资余额 5 日降幅超过 4%": bal5 < -0.04, "离岸人民币 5 日贬值超过 1%": cnh5 > 0.01}
     s_any = pd.concat(stampede, axis=1).fillna(False).any(axis=1)
     a_any = pd.concat(alert, axis=1).fillna(False).any(axis=1)
@@ -155,7 +158,7 @@ def risk_alerts(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> dict:
     hit = [k for k, v in {**stampede, **alert}.items() if bool(v.fillna(False).iloc[-1])]
     return {"level": names[out[-1]], "triggered_today": hit,
             "values": {"跌停家数": f(D.iloc[-1]), "单日跌超9%家数": f(d9.iloc[-1]), "离岸人民币5日变化": f(cnh5.iloc[-1]),
-                       "FR007减FDR007_bp": f(spread.iloc[-1]), "中证2000相对沪深300_5日": f(ex5.iloc[-1]),
+                       "FR007减FDR007_bp": f(spread.iloc[-1]), "小盘相对沪深300_5日": f(ex5.iloc[-1]), "小盘指数": small_name,
                        "融资余额5日变化": f(bal5.iloc[-1])},
             "not_connected": ["DR007 减 7 天逆回购利率（政策利率历史未接入）", "美股系统的风险等级（未接入）"]}
 
@@ -306,6 +309,7 @@ def render(rep: dict) -> str:
           f"- 近 5 日疑似托底：大盘{'有' if fu['support_large_recent'] else '无'}，小盘{'有' if fu['support_small_recent'] else '无'}", "",
           "## 七、风险警报", "",
           f"- 档位：**{rk['level']}**" + (f"；今天触发：{'、'.join(rk['triggered_today'])}" if rk["triggered_today"] else ""),
+          "- 数值：" + "；".join(f"{k} {v if isinstance(v, str) else ('—' if v is None else (pct(v, 1, True) if abs(v) < 1 and k not in ('跌停家数', '单日跌超9%家数', 'FR007减FDR007_bp') else num(v, 0)))}" for k, v in rk["values"].items()),
           "- 未接入：" + "；".join(rk["not_connected"]), "",
           "## 八、数据状态", ""]
     dd = rep["data"]

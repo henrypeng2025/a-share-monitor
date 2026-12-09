@@ -281,9 +281,12 @@ def update_fx(fails: list[str]) -> dict:
     except Exception as e:  # noqa: BLE001
         fails.append(f"离岸人民币：{clean(e, 80)}")
     try:
-        x = retry(lambda: ak.interest_rate_repo_query_cm(symbol="回购定盘利率"))
+        fr = retry(lambda: ak.interest_rate_repo_query_cm(symbol="回购定盘利率"))
+        fdr = retry(lambda: ak.interest_rate_repo_query_cm(symbol="银银间回购定盘利率"))
+        x = pd.merge(fr, fdr, on="date", how="outer").sort_values("date")
         _write("repo_fixing", x)
         info["repo_rows"] = int(len(x))
+        info["repo_last"] = str(x["date"].iloc[-1])
     except Exception as e:  # noqa: BLE001
         fails.append(f"回购定盘利率：{clean(e, 80)}")
     return info
