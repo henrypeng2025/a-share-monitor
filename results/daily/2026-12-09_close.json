@@ -5,9 +5,9 @@
  "status": {
   "mode": "close",
   "date": "2026-12-09",
-  "run_beijing": "2026-12-09 19:05",
+  "run_beijing": "2026-12-09 19:48",
   "quote_time": "2026-12-09 16:15",
-  "attempt": 4,
+  "attempt": 5,
   "stocks": {
    "rows_today": 5222,
    "codes_quoted": 5225,
@@ -285,6 +285,146 @@
   },
   "support_large_recent": false,
   "support_small_recent": false
+ },
+ "decline": {
+  "active": true,
+  "table": [
+   {
+    "fallen": 10,
+    "rounds": 19,
+    "final_median": -0.1716,
+    "final_shallowest": -0.104,
+    "final_deepest": -0.3863,
+    "more_median": -0.075,
+    "days_to_low_median": 51.0,
+    "to20": 9,
+    "to30": 5
+   },
+   {
+    "fallen": 15,
+    "rounds": 12,
+    "final_median": -0.2878,
+    "final_shallowest": -0.165,
+    "final_deepest": -0.3863,
+    "more_median": -0.145,
+    "days_to_low_median": 35.0,
+    "to20": 9,
+    "to30": 5
+   },
+   {
+    "fallen": 20,
+    "rounds": 9,
+    "final_median": -0.3033,
+    "final_shallowest": -0.2439,
+    "final_deepest": -0.3863,
+    "more_median": -0.1222,
+    "days_to_low_median": 14.0,
+    "to20": 9,
+    "to30": 5
+   },
+   {
+    "fallen": 25,
+    "rounds": 8,
+    "final_median": -0.3113,
+    "final_shallowest": -0.272,
+    "final_deepest": -0.3863,
+    "more_median": -0.0607,
+    "days_to_low_median": 7.0,
+    "to20": 8,
+    "to30": 5
+   },
+   {
+    "fallen": 30,
+    "rounds": 5,
+    "final_median": -0.3478,
+    "final_shallowest": -0.3033,
+    "final_deepest": -0.3863,
+    "more_median": -0.0439,
+    "days_to_low_median": 3.0,
+    "to20": 5,
+    "to30": 5
+   }
+  ],
+  "rounds_finished": 19,
+  "record": "“跌满 10% 并得到确认”这条规则检验没过关：已结束的 19 轮里，及时报出的 14 轮有 7 轮最终跌满 20%，没报出的 5 轮有 2 轮，分不出深浅。所以不作提示，上面三项只是事实。",
+  "peak_date": "2026-05-13",
+  "peak": 6686.87,
+  "now": -0.2579,
+  "deepest": -0.3012,
+  "deepest_date": "2026-11-26",
+  "days_since_peak": 143,
+  "days_since_deepest": 9,
+  "rebound_from_low": 0.0619,
+  "reached": {
+   "10": "2026-07-13",
+   "15": "2026-07-17",
+   "20": "2026-10-15",
+   "25": "2026-10-30",
+   "30": "2026-11-25"
+  },
+  "level": 30,
+  "confirm_today": {
+   "内部走坏": true,
+   "去杠杆": false,
+   "急跌": false
+  },
+  "rule_first_met": "2026-07-13",
+  "rule_first_met_depth": -0.1025
+ },
+ "shock": {
+  "today": {
+   "is_shock_day": false,
+   "why": []
+  },
+  "active": false,
+  "record": "冲击之后没有稳定规律：2010 年以来 59 段冲击，之后 20 个交易日先跌 5% 的 23 段、先涨 5% 的 22 段、都没碰到的 14 段；发生在早段还是晚段、三天内有没有收复一半，都分不出之后的涨跌（两条检验都没过关）。有一条事实：冲击日之后 20 个交易日内，收盘再低于冲击日收盘的占 81%。",
+  "history": {
+   "早段": {
+    "n": 39,
+    "first_down": 13,
+    "first_up": 16,
+    "neither": 10,
+    "r5_median": 0.013039223612787643,
+    "r20_median": 0.005971899498360411,
+    "r60_median": -0.023513210703856147,
+    "broke_within20": 0.8205128205128205,
+    "policy_plus2_within10": 4
+   },
+   "晚段": {
+    "n": 20,
+    "first_down": 10,
+    "first_up": 6,
+    "neither": 4,
+    "r5_median": -0.0031004175695099057,
+    "r20_median": 0.0002629317485547955,
+    "r60_median": 0.03494588808035304,
+    "broke_within20": 0.8,
+    "policy_plus2_within10": 2
+   },
+   "全部": {
+    "n": 59,
+    "first_down": 23,
+    "first_up": 22,
+    "neither": 14,
+    "r5_median": 0.003595362632174748,
+    "r20_median": 0.005971899498360411,
+    "r60_median": -0.01261714829996774,
+    "broke_within20": 0.8135593220338984,
+    "policy_plus2_within10": 6
+   },
+   "through": "2026-12-09",
+   "episodes": 59,
+   "很快收复": {
+    "n": 16,
+    "broke": 8
+   },
+   "没有很快收复": {
+    "n": 43,
+    "broke": 36
+   }
+  },
+  "last_episode": "2026-08-19",
+  "days_since": 74
  },
  "indices": [
   {
