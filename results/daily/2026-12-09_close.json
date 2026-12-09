@@ -5,8 +5,8 @@
  "status": {
   "mode": "close",
   "date": "2026-12-09",
-  "run_beijing": "2026-12-09 15:53",
-  "quote_time": "2026-12-09 15:55",
+  "run_beijing": "2026-12-09 16:01",
+  "quote_time": "2026-12-09 16:03",
   "stocks": {
    "rows_today": 5222,
    "codes_quoted": 5225,
@@ -30,7 +30,6 @@
    }
   },
   "margin": {
-   "sh_rows": 1,
    "sz_rows": 0
   },
   "etf": {
@@ -39,9 +38,12 @@
   },
   "fx": {
    "cnh_last": "2026-12-08",
-   "repo_rows": 746
+   "repo_rows": 746,
+   "repo_last": "2026-12-09"
   },
-  "fails": []
+  "fails": [
+   "上交所两融：Length mismatch: Expected axis has 0 elements, new values have 13 elements"
+  ]
  },
  "bottom": {
   "stage": "政策底已现",
@@ -231,8 +233,9 @@
    "跌停家数": 12.0,
    "单日跌超9%家数": 20.0,
    "离岸人民币5日变化": 0.0017,
-   "FR007减FDR007_bp": null,
-   "中证2000相对沪深300_5日": null,
+   "FR007减FDR007_bp": 3.0,
+   "小盘相对沪深300_5日": -0.0067,
+   "小盘指数": "中证 1000（中证 2000 当天未更新）",
    "融资余额5日变化": -0.0042
   },
   "not_connected": [
@@ -246,6 +249,8 @@
   "margin": "2026-12-08",
   "etf_sse": "2026-12-08",
   "cnh": "2026-12-08",
-  "fails": []
+  "fails": [
+   "上交所两融：Length mismatch: Expected axis has 0 elements, new values have 13 elements"
+  ]
  }
 }
