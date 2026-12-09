@@ -102,6 +102,42 @@ def stock_names() -> dict:
     return dict(zip(x["code"].astype(str), x["name"].astype(str)))
 
 
+def flows(day: pd.Timestamp, l2n: dict) -> dict:
+    """今天资金往哪些行业走：成交占比比前 5 日平均高出最多的 5 个；今天涨得最多、跌得最多的各 5 个（申万二级）。"""
+    ml = pd.read_parquet(CACHE / "mainline_daily.parquet", columns=["date", "l2", "ret", "amt_share"])
+    ml = ml.sort_values(["l2", "date"])
+    ml["prev5"] = ml.groupby("l2")["amt_share"].transform(lambda s: s.shift(1).rolling(5, min_periods=3).mean())
+    d = ml["date"].max() if ml["date"].max() <= day else day
+    t = ml[ml["date"] == d].copy()
+    t["d_share"] = t["amt_share"] - t["prev5"]
+    nm = lambda r: l2n.get(r.l2, r.l2)
+    return {"amount_share_up": [{"name": nm(r), "share": f(r.amt_share), "vs_prev5": f(r.d_share)} for r in t.nlargest(5, "d_share").itertuples()],
+            "top_ret": [{"name": nm(r), "ret": f(r.ret)} for r in t.nlargest(5, "ret").itertuples()],
+            "bottom_ret": [{"name": nm(r), "ret": f(r.ret)} for r in t.nsmallest(5, "ret").itertuples()]}
+
+
+def vs_prev(rep: dict, day: pd.Timestamp) -> dict | None:
+    """和上一个交易日的盘后摘要比。"""
+    prev = sorted(p for p in OUT.glob("*_close.json") if p.name[:10] < f"{day:%Y-%m-%d}")
+    if not prev:
+        return None
+    q = json.loads(prev[-1].read_text(encoding="utf-8"))
+    def dlt(a, b):
+        return None if a is None or b is None else round(a - b, 4)
+    a, b = rep["breadth"], q["breadth"]
+    sa, sb = rep["short"], q["short"]
+    ma = {x["name"] for x in rep["mainlines"]["current"]}
+    mb = {x["name"] for x in q["mainlines"]["current"]}
+    return {"prev_date": q["date"], "money_effect": [b["money_effect"], a["money_effect"]],
+            "above20": dlt(a["above20"], b["above20"]), "median_r20": dlt(a["median_r20"], b["median_r20"]),
+            "limit_up": dlt(sa["limit_up"], sb["limit_up"]), "limit_down": dlt(sa["limit_down"], sb["limit_down"]),
+            "broken_rate": dlt(sa["broken_rate"], sb["broken_rate"]), "max_streak": dlt(sa["max_streak"], sb["max_streak"]),
+            "amount_yi": dlt(a["amount_yi"], b["amount_yi"]), "market_heat": dlt(rep["top"]["market_heat"], q["top"]["market_heat"]),
+            "mainlines_new": sorted(ma - mb), "mainlines_gone": sorted(mb - ma),
+            "bottom_stage": [q["bottom"]["stage"], rep["bottom"]["stage"]],
+            "trend_break": [q["top"]["tier2_trend_break"]["active"], rep["top"]["tier2_trend_break"]["active"]]}
+
+
 # ---------------------------------------------------------------- 风险警报
 
 
@@ -117,7 +153,30 @@ def series_from(name: str, date_col: str, val_col: str) -> pd.Series:
     return s[s.index.notna()].sort_index().groupby(level=0).last().dropna()
 
 
-def risk_alerts(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> dict:
+def policy_gap(idx: pd.Series, repo: pd.DataFrame) -> pd.Series:
+    """资金利率减政策利率（bp）。2026-11-02 起政策利率换成隔夜逆回购（1.25%），对应 DR001；之前是 7 天期逆回购，对应 DR007。
+    DR 用中国货币网的银银间回购定盘利率（FDR001、FDR007）代替。政策利率表在 data/manual/policy_rate.csv。"""
+    p = ROOT / "data" / "manual" / "policy_rate.csv"
+    out = pd.Series(np.nan, index=idx.index)
+    if not p.exists() or not len(repo):
+        return out
+    pr = pd.read_csv(p)
+    pr["date"] = pd.to_datetime(pr["date"])
+    app = pr.set_index("date").sort_index().reindex(idx.index, method="ffill")
+    dc = next((c for c in repo.columns if "日期" in c or "date" in c.lower()), None)
+    if dc is None:
+        return out
+    dd = pd.to_datetime(repo[dc].astype(str).str.slice(0, 10), format="mixed", errors="coerce")
+    for col in ("FDR001", "FDR007"):
+        if col in repo.columns:
+            v = pd.Series(pd.to_numeric(repo[col], errors="coerce").values, index=dd)
+            v = v[v.index.notna()].groupby(level=0).last().reindex(idx.index, method="ffill", limit=3)
+            use = app["dr_series"] == col
+            out[use] = (v[use] - app.loc[use, "rate"]) * 100
+    return out
+
+
+def risk_alerts(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, status: dict | None = None) -> dict:
     D, d9 = m["D"], m["down9"]
     cnh = series_from("cnh_sina", "date", "close").reindex(idx.index, method="ffill", limit=3)
     cnh5 = cnh / cnh.shift(5) - 1
@@ -131,6 +190,11 @@ def risk_alerts(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> dict:
             dd = pd.to_datetime(repo[dc].astype(str).str.slice(0, 10), format="mixed", errors="coerce")
             sp = pd.Series((pd.to_numeric(repo[fr], errors="coerce") - pd.to_numeric(repo[fdr], errors="coerce")).values * 100, index=dd)
             spread = sp[sp.index.notna()].groupby(level=0).last().reindex(idx.index, method="ffill", limit=3)
+    gap5 = policy_gap(idx, repo).rolling(5, min_periods=3).mean()
+    usl = ((status or {}).get("us_level") or {})
+    us_hot = pd.Series(False, index=idx.index)
+    if usl.get("rule_level") in ("L4", "L5"):
+        us_hot.iloc[-1] = True
     i2000, i300 = read_index("932000").reindex(idx.index), read_index("000300").reindex(idx.index)
     small_name = "中证 2000"
     if pd.isna(i2000.iloc[-1]):                      # 中证 2000 当天还没公布时，用中证 1000 代替
@@ -141,7 +205,8 @@ def risk_alerts(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> dict:
     stampede = {"跌停超过 1000 家": D > 1000, "5 日内单日跌超 9% 的家数峰值超过 1500": d9.rolling(5).max() > 1500,
                 "离岸人民币 5 日贬值超过 2%": cnh5 > 0.02, "FR007 减 FDR007 连续 3 日高于 80bp": (spread > 80).rolling(3).sum() == 3}
     alert = {"跌停超过 300 家": D > 300, f"{small_name}相对沪深 300 近 5 日超额低于 −5%": ex5 < -0.05,
-             "融资余额 5 日降幅超过 4%": bal5 < -0.04, "离岸人民币 5 日贬值超过 1%": cnh5 > 0.01}
+             "融资余额 5 日降幅超过 4%": bal5 < -0.04, "离岸人民币 5 日贬值超过 1%": cnh5 > 0.01,
+             "资金利率比政策利率高出 40bp 以上（5 日均值）": gap5 > 40, "美股系统规则等级达到 L4": us_hot}
     s_any = pd.concat(stampede, axis=1).fillna(False).any(axis=1)
     a_any = pd.concat(alert, axis=1).fillna(False).any(axis=1)
     raw = np.where(s_any, 2, np.where(a_any, 1, 0))
@@ -159,8 +224,9 @@ def risk_alerts(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> dict:
     return {"level": names[out[-1]], "triggered_today": hit,
             "values": {"跌停家数": f(D.iloc[-1]), "单日跌超9%家数": f(d9.iloc[-1]), "离岸人民币5日变化": f(cnh5.iloc[-1]),
                        "FR007减FDR007_bp": f(spread.iloc[-1]), "小盘相对沪深300_5日": f(ex5.iloc[-1]), "小盘指数": small_name,
-                       "融资余额5日变化": f(bal5.iloc[-1])},
-            "not_connected": ["DR007 减 7 天逆回购利率（政策利率历史未接入）", "美股系统的风险等级（未接入）"]}
+                       "融资余额5日变化": f(bal5.iloc[-1]), "资金利率减政策利率_5日均_bp": f(gap5.iloc[-1]),
+                       "美股规则等级": f"{usl.get('rule_level') or '未取到'}（美东 {usl.get('asof') or '—'}）"},
+            "not_connected": [] if usl.get("rule_level") else ["美股系统的风险等级（这次没取到）"]}
 
 
 # ---------------------------------------------------------------- 主体
@@ -183,7 +249,20 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     mbs = st["market_bottom"].fillna(False)
     first_mb = mbs & ~mbs.shift(1, fill_value=False)
     last_mb = first_mb[first_mb].index.max() if first_mb.any() else None
+    # 市场底确认 C 的三项（判定规则第 5 节），今天各自成立没有
+    ma60 = idx.rolling(60).mean()
+    amt = mm["amount"]
+    a20 = mm["above20"]
+    c1 = bool((idx.iloc[-1] > ma60.iloc[-1]) and (amt.tail(5).mean() > amt.tail(20).mean() * 1.2))
+    c2 = bool((a20.iloc[-1] > 0.60) and (a20.tail(20).min() < 0.15))
+    bal = mg["bal"].reindex(idx.index, method="ffill", limit=3) if len(mg) else pd.Series(np.nan, index=idx.index)
+    c4 = bool((bal.iloc[-1] > bal.iloc[-11]) and (bal.iloc[-11] < bal.iloc[-31])) if bal.notna().tail(31).all() else False
+    confirm_items = {"中证全指站回 60 日线且 5 日均成交额高于 20 日均成交额 20%": c1,
+                     "站上 20 日线的个股 20 个交易日内从 15% 以下升到 60% 以上": c2,
+                     "融资余额近 10 个交易日增加、此前 20 个交易日减少": c4}
     rep["bottom"] = {"stage": str(st["bottom_stage"].iloc[-1]), "drawdown_52w": f(st["drawdown"].iloc[-1]),
+                     "confirm_items": confirm_items, "index_vs_ma60": f(idx.iloc[-1] / ma60.iloc[-1] - 1),
+                     "above20_min20": f(a20.tail(20).min()),
                      "panic_within_60d": bool(st["P"].tail(60).any()), "confirm_today": bool(st["C"].iloc[-1]),
                      "policy_bottom_last": f"{last_pb:%Y-%m-%d}" if last_pb is not None else None,
                      "policy_pre_low": f(st["policy_pre_low"].iloc[-1]), "second_dip": bool(st["second_dip"].iloc[-1]),
@@ -244,7 +323,9 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
                     "support_large_recent": bool(st["prop_large"].tail(5).fillna(False).any()),
                     "support_small_recent": bool(st["prop_small"].tail(5).fillna(False).any())}
 
-    rep["risk"] = risk_alerts(idx, mm, mg)
+    rep["risk"] = risk_alerts(idx, mm, mg, status)
+    rep["flows"] = flows(d, l2n)
+    rep["vs_prev_close"] = vs_prev(rep, day)
 
     # 数据状态
     def lastd(s):
@@ -254,6 +335,18 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
                    "etf_sse": rep["funds"]["etf_as_of"], "cnh": lastd(series_from("cnh_sina", "date", "close")),
                    "fails": status.get("fails", [])}
     return rep
+
+
+def fmt_risk(k: str, v) -> str:
+    if v is None:
+        return "—"
+    if isinstance(v, str):
+        return v
+    if k.endswith("_bp"):
+        return f"{v:.0f}bp"
+    if "家数" in k:
+        return f"{v:.0f}"
+    return pct(v, 1, True)
 
 
 def render(rep: dict) -> str:
@@ -270,6 +363,7 @@ def render(rep: dict) -> str:
           f"- 中证全指距 52 周高点：{pct(b['drawdown_52w'])}",
           f"- 最近一次政策底：{b['policy_bottom_last'] or '无'}；二次探底中：{'是' if b['second_dip'] else '否'}",
           f"- 最近一次市场底确认：{b['market_bottom_last'] or '无'}",
+          "- 确认市场底的三项（近 60 个交易日出现过恐慌后，满足其中两项）：" + "；".join(f"{k} {'✓' if v else '✗'}" for k, v in b.get("confirm_items", {}).items()),
           f"- {b['record']}", "",
           "## 二、顶部提示", ""]
     if t2["active"]:
@@ -285,6 +379,7 @@ def render(rep: dict) -> str:
           f"{'，**大级别过热**' if t['big_overheat'] else ''}。大盘最热时历史上多半还会再涨一段，不当卖点。",
           f"- {REC_TOP1}", f"- {REC_TOP2}", f"- {REC_NOTE}", "",
           "## 三、主线（只描述现状）", ""]
+    fl = rep.get("flows") or {}
     if rep["mainlines"]["current"]:
         L += ["| 主线 | 阶段 | 已持续 | 20 日涨幅 | 成交占比 | 站上 20 日线 | 热度 | 龙头 |", "|---|---|---|---|---|---|---|---|"]
         for x in rep["mainlines"]["current"]:
@@ -292,7 +387,18 @@ def render(rep: dict) -> str:
                      f"{pct(x['above20'], 0)} | {num(x['heat'])} | {x['leader'] or '—'} |")
     else:
         L.append("今天没有认定的主线。")
-    L += ["", "强度前 10 的行业：" + "、".join(f"{x['name']}（20 日 {pct(x['r20'], 1, True)}）" for x in rep["mainlines"]["strength_top10"]), "",
+    L += ["", "强度前 10 的行业：" + "、".join(f"{x['name']}（20 日 {pct(x['r20'], 1, True)}）" for x in rep["mainlines"]["strength_top10"]), ""]
+    if fl:
+        L += ["今天资金往哪走：成交占比比前 5 日平均高出最多的是 " + "、".join(f"{x['name']}（{pct(x['vs_prev5'], 2, True)}）" for x in fl["amount_share_up"])
+              + "；涨得最多 " + "、".join(f"{x['name']} {pct(x['ret'], 1, True)}" for x in fl["top_ret"])
+              + "；跌得最多 " + "、".join(f"{x['name']} {pct(x['ret'], 1, True)}" for x in fl["bottom_ret"]) + "。", ""]
+    vp = rep.get("vs_prev_close")
+    if vp:
+        L += [f"和上一交易日（{vp['prev_date']}）收盘比：赚钱效应 {vp['money_effect'][0]} → {vp['money_effect'][1]}；"
+              f"站上 20 日线 {pct(vp['above20'], 1, True)}；涨停 {num(vp['limit_up'], 0)}、跌停 {num(vp['limit_down'], 0)}（家数变化）；"
+              f"炸板率 {pct(vp['broken_rate'], 0, True)}；最高连板 {num(vp['max_streak'], 0)}；成交额 {num(vp['amount_yi'], 0)} 亿；"
+              f"主线新进 {'、'.join(vp['mainlines_new']) or '无'}，移出 {'、'.join(vp['mainlines_gone']) or '无'}", ""]
+    L += [
           "## 四、赚钱效应和大势（只描述现状）", "",
           f"- 中证全指 {num(br['index_close'])}，今天 {pct(br['index_r1'], 2, True)}，5 日 {pct(br['index_r5'], 1, True)}；"
           f"相对 60 日线 {pct(br['index_vs_ma60'], 1, True)}，相对 250 日线 {pct(br['index_vs_ma250'], 1, True)}；成交额 {num(br['amount_yi'], 0)} 亿",
@@ -309,8 +415,8 @@ def render(rep: dict) -> str:
           f"- 近 5 日疑似托底：大盘{'有' if fu['support_large_recent'] else '无'}，小盘{'有' if fu['support_small_recent'] else '无'}", "",
           "## 七、风险警报", "",
           f"- 档位：**{rk['level']}**" + (f"；今天触发：{'、'.join(rk['triggered_today'])}" if rk["triggered_today"] else ""),
-          "- 数值：" + "；".join(f"{k} {v if isinstance(v, str) else ('—' if v is None else (pct(v, 1, True) if abs(v) < 1 and k not in ('跌停家数', '单日跌超9%家数', 'FR007减FDR007_bp') else num(v, 0)))}" for k, v in rk["values"].items()),
-          "- 未接入：" + "；".join(rk["not_connected"]), "",
+          "- 数值：" + "；".join(f"{k} {fmt_risk(k, v)}" for k, v in rk["values"].items()),
+          ("- 未接入：" + "；".join(rk["not_connected"]) if rk["not_connected"] else "- 各项都已接入"), "",
           "## 八、数据状态", ""]
     dd = rep["data"]
     g = lambda k: dd[k] or "—"

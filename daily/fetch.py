@@ -335,6 +335,18 @@ def sw_l2_names(fails: list[str]) -> pd.DataFrame:
     return out
 
 
+def us_level(fails: list[str]) -> dict:
+    """单向读取美股系统的风险等级：只从美股公开仓库下载 data/latest.json，不改它任何东西。"""
+    url = "https://raw.githubusercontent.com/henrypeng2025/us-market-monitor/main/data/latest.json"
+    try:
+        d = retry(lambda: requests.get(url, headers=UA, timeout=20).json())
+        s = d.get("systemic_level", {})
+        return {"asof": d.get("asof"), "rule_level": s.get("rule_level"), "rule_level_name": s.get("rule_level_name")}
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"美股风险等级：{clean(e, 80)}")
+        return {}
+
+
 def now_bj() -> dt.datetime:
     return bj_now()
 

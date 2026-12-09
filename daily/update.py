@@ -98,6 +98,7 @@ def main():
         status["etf"] = F.update_etf(day, cal, fails)
         status["fx"] = F.update_fx(fails)
         marker.write_text("close")
+    status["us_level"] = F.us_level(fails)
     status["fails"] = fails
     run("validate/panel.py")
     run("validate/mainline.py")
