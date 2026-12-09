@@ -1,0 +1,339 @@
+"""每天运行的数据采集：只取公开行情，原始数据只进 Actions 缓存（data/cache/），不进公开仓库。
+
+- 全市场个股：腾讯行情接口 qt.gtimg.cn，一次 60 只，约 90 次请求
+- 指数：中证指数官网（近 20 天），缺当天的用腾讯行情补收盘价
+- 两融：上交所、深交所官网逐日（T+1 公布）
+- 上交所 ETF 份额：逐日（T+1）
+- 离岸人民币（新浪外汇）、回购定盘利率（中国货币网）
+- 申万行业归属（每周刷新）和申万二级行业名称（按成分股对照得出）
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+import time
+from pathlib import Path
+
+import pandas as pd
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "history"))
+from common import CACHE, UA, bj_now, clean, log, retry  # noqa: E402
+
+MANUAL = ROOT / "data" / "manual"
+INDEX_TX = {"000985": "sh000985", "000300": "sh000300", "000016": "sh000016", "000905": "sh000905",
+            "000852": "sh000852", "000688": "sh000688", "399006": "sz399006", "000001": "sh000001"}
+INDEX_CS = ["000985", "000300", "000016", "000905", "000852", "932000", "000688", "399006", "000001"]
+
+
+def _f(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+# ---------------------------------------------------------------- 交易日
+
+
+def trade_calendar() -> list[pd.Timestamp]:
+    import akshare as ak
+    cal = retry(ak.calendar_trade_date_hist_sina)
+    return sorted(pd.to_datetime(cal["trade_date"]).dt.normalize().tolist())
+
+
+def is_trading_day(day: pd.Timestamp, cal: list[pd.Timestamp] | None) -> bool | None:
+    if not cal:
+        return None
+    if day > cal[-1]:
+        return None                      # 日历没覆盖到，交给行情时间戳判断
+    return day in set(cal)
+
+
+# ---------------------------------------------------------------- 腾讯行情
+
+
+def stock_codes() -> list[str]:
+    """当前沪深 A 股代码（主板、创业板、科创板）。"""
+    import akshare as ak
+    spot = retry(ak.stock_zh_a_spot_tx)
+    col = "code" if "code" in spot.columns else next(c for c in spot.columns if "代码" in str(c))
+    codes = sorted({str(c)[-6:] for c in spot[col].astype(str)})
+    return [c for c in codes if c[:2] in ("60", "68", "00", "30")]
+
+
+def tx_quotes(syms: list[str], batch: int = 60) -> pd.DataFrame:
+    """qt.gtimg.cn 实时行情。字段位置（按 ~ 分隔）：1 名称 2 代码 3 现价 4 昨收 5 今开 6 成交量(手)
+    30 时间 33 最高 34 最低 37 成交额(万元) 44 流通市值(亿) 45 总市值(亿) 47 涨停价 48 跌停价 72 流通股本 73 总股本"""
+    rows = []
+    for i in range(0, len(syms), batch):
+        part = syms[i: i + batch]
+        def get():
+            r = requests.get("https://qt.gtimg.cn/q=" + ",".join(part), headers=UA, timeout=20)
+            r.raise_for_status()
+            return r.content.decode("gbk", errors="replace")
+        text = retry(get)
+        for line in text.split(";"):
+            if '="' not in line:
+                continue
+            sym = line.split("=")[0].strip().replace("v_", "")
+            f = line.split('"')[1].split("~")
+            if len(f) < 49:
+                continue
+            rows.append({
+                "sym": sym, "code": f[2], "name": f[1], "price": _f(f[3]), "prevclose": _f(f[4]), "open": _f(f[5]),
+                "volume": _f(f[6]) * 100, "ts": f[30], "high": _f(f[33]), "low": _f(f[34]),
+                "amount": _f(f[37]) * 1e4, "float_mv": _f(f[44]) * 1e8, "total_mv": _f(f[45]) * 1e8,
+                "zt_price": _f(f[47]), "dt_price": _f(f[48]),
+                "float_shares_f72": _f(f[72]) if len(f) > 72 else float("nan"),
+            })
+        time.sleep(0.15)
+    df = pd.DataFrame(rows)
+    if len(df):
+        df["ts"] = pd.to_datetime(df["ts"], format="%Y%m%d%H%M%S", errors="coerce")
+        fs = df["float_mv"] / df["price"]
+        # 流通股本：优先用字段 72；和“流通市值 ÷ 现价”差太多时用后者
+        ok = (df["float_shares_f72"] > 0) & ((df["float_shares_f72"] / fs - 1).abs() < 0.02)
+        df["float_shares"] = df["float_shares_f72"].where(ok, fs)
+    return df
+
+
+def stock_quotes() -> pd.DataFrame:
+    codes = stock_codes()
+    syms = [("sh" if c[0] == "6" else "sz") + c for c in codes]
+    q = tx_quotes(syms)
+    log(f"腾讯行情：{len(codes)} 只代码，取到 {len(q)} 只")
+    return q
+
+
+# ---------------------------------------------------------------- 追加个股日线
+
+
+def append_stocks(q: pd.DataFrame, day: pd.Timestamp) -> dict:
+    """把当天行情追加到 stocks.parquet。复权因子按腾讯的昨收接续：今天的因子 = 昨收盘 × 昨因子 ÷ 今天的昨收。"""
+    path = CACHE / "stocks.parquet"
+    df = pd.read_parquet(path)
+    df["date"] = pd.to_datetime(df["date"])
+    df = df[df["date"] < day]
+    last = df.sort_values("date").groupby("code").tail(1).set_index("code")
+    new = q[(q["price"] > 0) & (q["volume"] > 0) & q["prevclose"].gt(0)].copy()
+    lc = last["close"].reindex(new["code"]).to_numpy()
+    lf = last["hfq_factor"].reindex(new["code"]).to_numpy() if "hfq_factor" in last.columns else None
+    lf = pd.Series(lf if lf is not None else 1.0, index=new.index).fillna(1.0)
+    fac = pd.Series(lc, index=new.index) * lf / new["prevclose"]
+    fac = fac.where(pd.Series(lc, index=new.index).notna(), 1.0)          # 新股：从 1 开始
+    rows = pd.DataFrame({"code": new["code"].astype(str), "date": day, "open": new["open"], "high": new["high"],
+                         "low": new["low"], "close": new["price"], "prevclose": new["prevclose"], "volume": new["volume"],
+                         "amount": new["amount"], "float_shares": new["float_shares"], "hfq_factor": fac.astype(float),
+                         "src": "tx_quote"})
+    rows = rows[[c for c in df.columns if c in rows.columns]]
+    out = pd.concat([df, rows], ignore_index=True)
+    for c in out.columns:
+        if c not in ("code", "date", "src") and out[c].dtype == object:
+            out[c] = pd.to_numeric(out[c], errors="coerce")
+    out.to_parquet(path, index=False)
+    prev_amt = df[df["date"] == df["date"].max()]["amount"].sum()
+    info = {"rows_today": int(len(rows)), "codes_quoted": int(len(q)), "amount_today_yi": round(float(rows["amount"].sum()) / 1e8, 1),
+            "amount_prev_day_yi": round(float(prev_amt) / 1e8, 1), "prev_day": f"{df['date'].max():%Y-%m-%d}",
+            "new_listings": int(pd.Series(lc).isna().sum())}
+    log(f"个股追加：{json.dumps(info, ensure_ascii=False)}")
+    return info
+
+
+# ---------------------------------------------------------------- 其他数据（增量）
+
+
+def _read(name: str) -> pd.DataFrame:
+    p = CACHE / f"misc_{name}.parquet"
+    return pd.read_parquet(p) if p.exists() else pd.DataFrame()
+
+
+def _write(name: str, df: pd.DataFrame) -> None:
+    df = df.copy()
+    df.columns = [str(c) for c in df.columns]
+    for c in df.columns:
+        if df[c].dtype == object:
+            df[c] = df[c].astype(str)
+    df.to_parquet(CACHE / f"misc_{name}.parquet", index=False)
+
+
+def _iso(s: pd.Series) -> pd.Series:
+    d = pd.to_datetime(s.astype(str).str.slice(0, 10), format="mixed", errors="coerce")
+    return d.dt.strftime("%Y-%m-%d").where(d.notna(), s.astype(str))
+
+
+def _append(name: str, new: pd.DataFrame, keys: list[str], date_col: str | None = None) -> int:
+    """追加并去重。日期列统一成 YYYY-MM-DD（老数据和新数据格式可能不同，不统一会去不了重、也会被读错）。"""
+    if new is None or not len(new):
+        return 0
+    new = new.copy()
+    new.columns = [str(c) for c in new.columns]
+    new = new.astype(str)
+    old = _read(name)
+    old = old.astype(str) if len(old) else old
+    if date_col:
+        new[date_col] = _iso(new[date_col])
+        if len(old) and date_col in old.columns:
+            old[date_col] = _iso(old[date_col])
+    out = pd.concat([old, new], ignore_index=True) if len(old) else new
+    out = out.drop_duplicates(keys, keep="last")
+    _write(name, out)
+    return int(len(new))
+
+
+def update_index(day: pd.Timestamp, fails: list[str]) -> dict:
+    import akshare as ak
+    start = (day - pd.Timedelta(days=30)).strftime("%Y%m%d")
+    frames, got = [], {}
+    for code in INDEX_CS:
+        try:
+            x = retry(lambda: ak.index_hist_csindex(symbol=code, start_date=start, end_date=day.strftime("%Y%m%d")))
+            if x is not None and len(x):
+                x.insert(0, "index", code)
+                x["日期"] = pd.to_datetime(x["日期"]).dt.strftime("%Y-%m-%d")
+                frames.append(x)
+                got[code] = x["日期"].max()
+        except Exception as e:  # noqa: BLE001
+            fails.append(f"中证官网 {code}：{clean(e, 80)}")
+        time.sleep(0.5)
+    # 当天没有的用腾讯行情补收盘价
+    need = [c for c in INDEX_TX if got.get(c, "") < f"{day:%Y-%m-%d}"]
+    if need:
+        try:
+            q = tx_quotes([INDEX_TX[c] for c in need])
+            for c in need:
+                r = q[q["sym"] == INDEX_TX[c]]
+                if len(r) and pd.notna(r["ts"].iloc[0]) and r["ts"].iloc[0].normalize() == day:
+                    frames.append(pd.DataFrame([{"index": c, "日期": f"{day:%Y-%m-%d}", "收盘": r["price"].iloc[0],
+                                                 "成交金额": r["amount"].iloc[0], "src": "tx_quote"}]))
+                    got[c] = f"{day:%Y-%m-%d}"
+        except Exception as e:  # noqa: BLE001
+            fails.append(f"腾讯指数行情：{clean(e, 80)}")
+    n = _append("index_csindex", pd.concat(frames, ignore_index=True) if frames else None, ["index", "日期"], "日期")
+    return {"rows": n, "latest": got}
+
+
+def update_margin(day: pd.Timestamp, cal: list[pd.Timestamp], fails: list[str]) -> dict:
+    import akshare as ak
+    info = {}
+    old = _read("margin_sh_sse")
+    last = pd.to_datetime(old["信用交易日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce").max() if len(old) else day - pd.Timedelta(days=30)
+    try:
+        x = retry(lambda: ak.stock_margin_sse(start_date=(last + pd.Timedelta(days=1)).strftime("%Y%m%d"),
+                                              end_date=day.strftime("%Y%m%d")))
+        info["sh_rows"] = _append("margin_sh_sse", x, ["信用交易日期"], "信用交易日期")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"上交所两融：{clean(e, 80)}")
+    old = _read("margin_sz_szse")
+    if len(old):
+        last_sz = pd.to_datetime(old["日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce").max()
+    else:
+        j = _read("margin_sz_jin10")
+        last_sz = pd.to_datetime(j["日期"], errors="coerce").max() if len(j) else day - pd.Timedelta(days=30)
+    days = [d for d in cal if last_sz < d <= day] if cal else []
+    rows = []
+    for d in days[-15:]:
+        try:
+            x = ak.stock_margin_szse(date=d.strftime("%Y%m%d"))
+            if x is not None and len(x):
+                x.insert(0, "日期", d.strftime("%Y%m%d"))
+                rows.append(x)
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.4)
+    info["sz_rows"] = _append("margin_sz_szse", pd.concat(rows, ignore_index=True) if rows else None, ["日期"], "日期")
+    return info
+
+
+def update_etf(day: pd.Timestamp, cal: list[pd.Timestamp], fails: list[str]) -> dict:
+    import akshare as ak
+    old = _read("etf_sse_shares")
+    last = pd.to_datetime(old["统计日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce").max() if len(old) else day - pd.Timedelta(days=20)
+    days = [d for d in cal if last < d <= day] if cal else []
+    frames = []
+    for d in days[-15:]:
+        try:
+            x = ak.fund_etf_scale_sse(date=d.strftime("%Y%m%d"))
+            if x is not None and len(x):
+                frames.append(x)
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.4)
+    n = _append("etf_sse_shares", pd.concat(frames, ignore_index=True) if frames else None, ["统计日期", "基金代码"], "统计日期")
+    return {"rows": n, "days_tried": len(days[-15:])}
+
+
+def update_fx(fails: list[str]) -> dict:
+    import akshare as ak
+    info = {}
+    try:
+        url = ("https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20_fx_susdcnh=/"
+               "NewForexService.getDayKLine?symbol=fx_susdcnh")
+        t = retry(lambda: requests.get(url, headers={**UA, "Referer": "https://finance.sina.com.cn/"}, timeout=30).text)
+        body = t[t.find('("') + 2: t.rfind('")')]
+        rows = [x.split(",") for x in body.split("|") if x.count(",") >= 4]
+        df = pd.DataFrame(rows).iloc[:, :5]
+        df.columns = ["date", "open", "low", "high", "close"]
+        _write("cnh_sina", df)
+        info["cnh_last"] = str(df["date"].iloc[-1])
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"离岸人民币：{clean(e, 80)}")
+    try:
+        x = retry(lambda: ak.interest_rate_repo_query_cm(symbol="回购定盘利率"))
+        _write("repo_fixing", x)
+        info["repo_rows"] = int(len(x))
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"回购定盘利率：{clean(e, 80)}")
+    return info
+
+
+def update_sw(fails: list[str]) -> dict:
+    import akshare as ak
+    info = {}
+    try:
+        x = retry(ak.stock_industry_clf_hist_sw)
+        _write("sw_member_hist", x)
+        info["member_rows"] = int(len(x))
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"申万行业归属：{clean(e, 80)}")
+    return info
+
+
+def sw_l2_names(fails: list[str]) -> pd.DataFrame:
+    """申万二级行业名称：用申万二级指数的成分股和行业归属对照（行业代码前 4 位）。结果是公开信息，存进仓库。"""
+    import akshare as ak
+    mem = _read("sw_member_hist")
+    mem["code"] = mem["symbol"].astype(str).str.extract(r"(\d{6})")[0]
+    mem["start_date"] = pd.to_datetime(mem["start_date"], errors="coerce")
+    cur = mem.sort_values("start_date").groupby("code").tail(1)
+    cur = cur.set_index("code")["industry_code"].astype(str).str[:4]
+    lst = retry(lambda: ak.index_spot_sw(symbol="二级行业"))
+    ccol = next(c for c in lst.columns if "代码" in str(c))
+    ncol = next(c for c in lst.columns if "名称" in str(c))
+    rows = []
+    for code, name in zip(lst[ccol].astype(str), lst[ncol].astype(str)):
+        try:
+            comp = retry(lambda: ak.index_component_sw(symbol=code))
+            c = comp["证券代码"].astype(str).str.extract(r"(\d{6})")[0]
+            vc = cur.reindex(c).dropna().value_counts()
+            if len(vc):
+                rows.append({"l2": vc.index[0], "name": name, "index_code": code,
+                             "match_share": round(float(vc.iloc[0] / vc.sum()), 3), "n": int(vc.sum())})
+        except Exception as e:  # noqa: BLE001
+            fails.append(f"申万二级 {code} 成分股：{clean(e, 60)}")
+        time.sleep(0.4)
+    out = pd.DataFrame(rows).sort_values("match_share", ascending=False).drop_duplicates("l2").sort_values("l2")
+    MANUAL.mkdir(parents=True, exist_ok=True)
+    out.to_csv(MANUAL / "sw_l2_names.csv", index=False)
+    log(f"申万二级名称：{len(out)} 个")
+    return out
+
+
+def now_bj() -> dt.datetime:
+    return bj_now()
+
+
+if __name__ == "__main__":
+    sys.exit("这是公用模块")

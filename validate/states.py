@@ -21,7 +21,7 @@ CACHE = ROOT / "data" / "cache"
 def read_index(code: str) -> pd.Series:
     df = pd.read_parquet(CACHE / "misc_index_csindex.parquet")
     df = df[df["index"].astype(str) == code]
-    s = pd.Series(pd.to_numeric(df["收盘"], errors="coerce").values, index=pd.to_datetime(df["日期"]))
+    s = pd.Series(pd.to_numeric(df["收盘"], errors="coerce").values, index=pd.to_datetime(df["日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce"))
     return s[~s.index.duplicated()].sort_index().dropna()
 
 
@@ -38,13 +38,13 @@ def read_margin() -> pd.DataFrame:
     p = CACHE / "misc_margin_sh_sse.parquet"
     if p.exists():
         x = pd.read_parquet(p)
-        x = pd.DataFrame({"date": pd.to_datetime(x["信用交易日期"].astype(str)), "bal": pd.to_numeric(x["融资余额"], errors="coerce"),
+        x = pd.DataFrame({"date": pd.to_datetime(x["信用交易日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce"), "bal": pd.to_numeric(x["融资余额"], errors="coerce"),
                           "buy": pd.to_numeric(x["融资买入额"], errors="coerce"), "mkt": "sh"})
         parts.append(x)
     p = CACHE / "misc_margin_sz_szse.parquet"
     if p.exists():
         x = pd.read_parquet(p)
-        x = pd.DataFrame({"date": pd.to_datetime(x["日期"].astype(str)), "bal": pd.to_numeric(x["融资余额"], errors="coerce"),
+        x = pd.DataFrame({"date": pd.to_datetime(x["日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce"), "bal": pd.to_numeric(x["融资余额"], errors="coerce"),
                           "buy": pd.to_numeric(x["融资买入额"], errors="coerce"), "mkt": "sz"})
         parts.append(x)
     if not parts:
@@ -83,7 +83,7 @@ def etf_groups(idx: pd.Series) -> pd.DataFrame:
     if not p.exists():
         return pd.DataFrame(index=idx.index)
     e = pd.read_parquet(p)
-    e["date"] = pd.to_datetime(e["统计日期"].astype(str), errors="coerce")
+    e["date"] = pd.to_datetime(e["统计日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce")
     e["shares"] = pd.to_numeric(e["基金份额"], errors="coerce")
     e["code"] = e["基金代码"].astype(str)
     name = e["基金简称"].astype(str)
