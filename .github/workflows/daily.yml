@@ -1,13 +1,26 @@
 name: daily
-# 试运行：每个交易日采集数据、算出各项状态，写数据摘要和报告草稿到 results/daily/（不发送给任何人）。
-# 原始数据只在 Actions 缓存里（不进公开仓库）。和美股仓库完全分开，不读也不改美股的任何东西。
-# 时间（北京时间）：盘中 13:50（14:20 的盘中报告要用，留出余量），盘后 16:35（周一至五）；周报 周日 16:35。非交易日脚本自己退出。
+# 每个交易日采集数据、算出各项状态，写数据摘要和报告草稿到 results/daily/。
+# 原始数据只在 Actions 缓存里（不进公开仓库）。和美股仓库完全分开：只读它公开的风险等级，不改它任何东西。
+#
+# GitHub 的定时经常晚几十分钟到两小时，还会整次漏掉（2026-12-09 实测：定在北京 14:25 的一次 16:23 才启动）。
+# 所以启动时间排得很密，每次启动先由 tools/should_run.py 按实际的北京时间判断（时段和理由见该文件）：
+#   盘中  北京 11:35–14:12 之间启动的那一次，等到 13:50 取行情（14:20 的盘中报告用）
+#   盘后  北京 15:05 以后启动的那一次，等到 16:20 取数（18:00 的盘后报告用）；没跑成的由后面的时间点重跑，直到次日 08:30
+#   周报  周日北京 08:00–17:45
+# 不该跑的那些次只做判断，十几秒就结束；休市日由脚本认定后写 results/daily/status.json。
 on:
   schedule:
-    - cron: "50 5 * * 1-5"
-    - cron: "35 8 * * 1-5"
-    - cron: "20 9 * * 1-5"
-    - cron: "35 8 * * 0"
+    # 北京 10:02–10:52 每 10 分钟（给延迟留的提前量）
+    - cron: "2,12,22,32,42,52 2 * * 1-5"
+    # 北京 11:02–13:57 每 5 分钟，14:02、14:07 各一次（盘中）
+    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 3-5 * * 1-5"
+    - cron: "2,7 6 * * 1-5"
+    # 北京 15:05–19:55 每 10 分钟（盘后）
+    - cron: "5,15,25,35,45,55 7-11 * * 1-5"
+    # 北京 20:33 到次日 07:33 每小时一次（盘后没跑成时补跑）
+    - cron: "33 12-23 * * 1-5"
+    # 周日北京 08:13–17:43 每 30 分钟（周报）
+    - cron: "13,43 0-9 * * 0"
   workflow_dispatch:
     inputs:
       mode:
@@ -22,28 +35,49 @@ on:
         default: ""
 permissions:
   contents: write
-concurrency:
-  group: ashare-daily
-  cancel-in-progress: false
+  actions: read
 jobs:
-  run:
+  gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+      mode: ${{ steps.g.outputs.mode }}
+      date: ${{ steps.g.outputs.date }}
+      until: ${{ steps.g.outputs.until }}
     steps:
+      - uses: actions/checkout@v4
+      - id: g
+        name: Decide whether to run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_MODE: ${{ inputs.mode }}
+          IN_DATE: ${{ inputs.date }}
+        run: python3 tools/should_run.py --event "${{ github.event_name }}" --mode "$IN_MODE" --date "$IN_DATE" --repo "${{ github.repository }}" --run-id "${{ github.run_id }}"
+  run:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    concurrency:
+      group: ashare-daily
+      cancel-in-progress: false
+    env:
+      MODE: ${{ needs.gate.outputs.mode }}
+      DAY: ${{ needs.gate.outputs.date }}
+      UNTIL: ${{ needs.gate.outputs.until }}
+    steps:
+      - name: Wait until the slot time
+        run: |
+          now=$(date +%s); s=$(( ${UNTIL:-0} - now ))
+          if [ "$s" -gt 0 ]; then
+            echo "先等 $s 秒，到 $(TZ=Asia/Shanghai date -d @"$UNTIL" +%H:%M)（北京时间）再取数"
+            while [ "$s" -gt 0 ]; do n=$(( s > 300 ? 300 : s )); sleep "$n"; s=$(( s - n )); echo "还剩 $s 秒"; done
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -r requirements.txt
-      - id: m
-        name: Pick mode
-        run: |
-          case "${{ github.event.schedule }}" in
-            "50 5 * * 1-5") echo "mode=intraday" >> "$GITHUB_OUTPUT" ;;
-            "35 8 * * 1-5") echo "mode=close" >> "$GITHUB_OUTPUT" ;;
-            "20 9 * * 1-5") echo "mode=close_backup" >> "$GITHUB_OUTPUT" ;;
-            "35 8 * * 0")   echo "mode=weekly" >> "$GITHUB_OUTPUT" ;;
-            *)              echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT" ;;
-          esac
       - name: Restore raw data (private cache)
         uses: actions/cache/restore@v4
         with:
@@ -54,10 +88,11 @@ jobs:
       - run: rm -f data/cache/.updated
       - name: Update and digest
         run: |
-          if [ -n "${{ inputs.date }}" ]; then
-            python daily/update.py --mode "${{ steps.m.outputs.mode }}" --date "${{ inputs.date }}"
+          strict=""; [ "${{ github.event_name }}" = "schedule" ] && strict="--strict"
+          if [ -n "$DAY" ]; then
+            python daily/update.py --mode "$MODE" --date "$DAY" $strict
           else
-            python daily/update.py --mode "${{ steps.m.outputs.mode }}"
+            python daily/update.py --mode "$MODE" $strict
           fi
       - name: Drop derived files before saving
         if: hashFiles('data/cache/.updated') != ''
@@ -75,5 +110,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add results/daily data/manual/sw_l2_names.csv 2>/dev/null || git add results/daily
-          git commit -m "daily: ${{ steps.m.outputs.mode }} $(TZ=Asia/Shanghai date +%F)" || { echo "nothing to commit"; exit 0; }
+          git commit -m "daily: $MODE $(TZ=Asia/Shanghai date +%F)" || { echo "nothing to commit"; exit 0; }
           for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done

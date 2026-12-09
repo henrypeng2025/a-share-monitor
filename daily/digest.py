@@ -116,6 +116,33 @@ def flows(day: pd.Timestamp, l2n: dict) -> dict:
             "bottom_ret": [{"name": nm(r), "ret": f(r.ret)} for r in t.nsmallest(5, "ret").itertuples()]}
 
 
+def intraday_log(rep: dict, day: pd.Timestamp) -> dict:
+    """盘中：把这一时刻的累计成交额等记到 results/daily/intraday_log.csv，并和前一个交易日同一时刻（相差 20 分钟以内）比。
+    盘中的成交额是到行情时间为止的累计，不能和前一天全天的比。"""
+    p = OUT / "intraday_log.csv"
+    cols = ["date", "quote_time", "amount_yi", "limit_up", "limit_down", "above20", "index_r1"]
+    log = pd.read_csv(p, dtype={"date": str, "quote_time": str}) if p.exists() else pd.DataFrame(columns=cols)
+    qt = str(rep["status"].get("quote_time", ""))[-5:]
+    row = {"date": f"{day:%Y-%m-%d}", "quote_time": qt, "amount_yi": rep["breadth"]["amount_yi"],
+           "limit_up": rep["short"]["limit_up"], "limit_down": rep["short"]["limit_down"],
+           "above20": rep["breadth"]["above20"], "index_r1": rep["breadth"]["index_r1"]}
+    prev = log[log["date"] < row["date"]].sort_values("date").tail(1)
+    out = {"quote_time": qt, "amount_yi": row["amount_yi"], "prev_date": None, "prev_quote_time": None,
+           "amount_vs_prev_same_time": None}
+    if len(prev):
+        r = prev.iloc[0]
+        out["prev_date"], out["prev_quote_time"] = r["date"], r["quote_time"]
+        try:
+            a = pd.Timestamp(f"2000-01-01 {qt}"); b = pd.Timestamp(f"2000-01-01 {r['quote_time']}")
+            if abs((a - b).total_seconds()) <= 20 * 60 and float(r["amount_yi"]) > 0 and row["amount_yi"]:
+                out["amount_vs_prev_same_time"] = round(row["amount_yi"] / float(r["amount_yi"]) - 1, 4)
+        except Exception:  # noqa: BLE001
+            pass
+    log = pd.concat([log[log["date"] != row["date"]], pd.DataFrame([row])], ignore_index=True).sort_values("date").tail(60)
+    log[cols].to_csv(p, index=False)
+    return out
+
+
 def vs_prev(rep: dict, day: pd.Timestamp) -> dict | None:
     """和上一个交易日的盘后摘要比。"""
     prev = sorted(p for p in OUT.glob("*_close.json") if p.name[:10] < f"{day:%Y-%m-%d}")
@@ -132,7 +159,7 @@ def vs_prev(rep: dict, day: pd.Timestamp) -> dict | None:
             "above20": dlt(a["above20"], b["above20"]), "median_r20": dlt(a["median_r20"], b["median_r20"]),
             "limit_up": dlt(sa["limit_up"], sb["limit_up"]), "limit_down": dlt(sa["limit_down"], sb["limit_down"]),
             "broken_rate": dlt(sa["broken_rate"], sb["broken_rate"]), "max_streak": dlt(sa["max_streak"], sb["max_streak"]),
-            "amount_yi": dlt(a["amount_yi"], b["amount_yi"]), "market_heat": dlt(rep["top"]["market_heat"], q["top"]["market_heat"]),
+            "amount_yi": None if rep["mode"] == "intraday" else dlt(a["amount_yi"], b["amount_yi"]), "market_heat": dlt(rep["top"]["market_heat"], q["top"]["market_heat"]),
             "mainlines_new": sorted(ma - mb), "mainlines_gone": sorted(mb - ma),
             "bottom_stage": [q["bottom"]["stage"], rep["bottom"]["stage"]],
             "trend_break": [q["top"]["tier2_trend_break"]["active"], rep["top"]["tier2_trend_break"]["active"]]}
@@ -326,6 +353,9 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     rep["risk"] = risk_alerts(idx, mm, mg, status)
     rep["flows"] = flows(d, l2n)
     rep["vs_prev_close"] = vs_prev(rep, day)
+    if mode == "intraday":
+        rep["provisional"] = True
+        rep["intraday"] = intraday_log(rep, day)
 
     # 数据状态
     def lastd(s):
@@ -353,9 +383,15 @@ def render(rep: dict) -> str:
     mode = MODE_CN[rep["mode"]]
     b, t, br, sh, fu, rk = rep["bottom"], rep["top"], rep["breadth"], rep["short"], rep["funds"], rep["risk"]
     t2 = t["tier2_trend_break"]
-    L = [f"# A股{mode}（试运行草稿）{rep['date']}", "",
+    L = [f"# A股{mode}摘要 {rep['date']}", "",
          f"数据截至 {rep['data_through']}；行情时间 {rep['status'].get('quote_time', '')}（北京时间）。"
-         "这是试运行生成的草稿，不发送；正式报告 12 月 20 日之后由定时任务写。", ""]
+         "这是数据管线算好的摘要，报告任务照它来写。", ""]
+    if rep.get("provisional"):
+        it = rep.get("intraday") or {}
+        cmp_ = ("还没有前一个交易日同一时刻的记录，今天不比较" if it.get("amount_vs_prev_same_time") is None else
+                f"比前一个交易日（{it.get('prev_date')} {it.get('prev_quote_time')}）同一时刻 {pct(it['amount_vs_prev_same_time'], 1, True)}")
+        L += [f"**盘中临时值**：下面各项按 {it.get('quote_time', '')} 的行情算出，不是收盘数。底部和顶部提示以盘后摘要为准。"
+              f"成交额 {num(it.get('amount_yi'), 0)} 亿是到这个时刻为止的累计，不能和前一天全天的比；{cmp_}。", ""]
     if rep["data_through"] != rep["date"]:
         L += [f"**注意：中证全指只到 {rep['data_through']}，今天的判断还没算进去。**", ""]
     L += ["## 一、底部", "",
@@ -396,12 +432,13 @@ def render(rep: dict) -> str:
     if vp:
         L += [f"和上一交易日（{vp['prev_date']}）收盘比：赚钱效应 {vp['money_effect'][0]} → {vp['money_effect'][1]}；"
               f"站上 20 日线 {pct(vp['above20'], 1, True)}；涨停 {num(vp['limit_up'], 0)}、跌停 {num(vp['limit_down'], 0)}（家数变化）；"
-              f"炸板率 {pct(vp['broken_rate'], 0, True)}；最高连板 {num(vp['max_streak'], 0)}；成交额 {num(vp['amount_yi'], 0)} 亿；"
-              f"主线新进 {'、'.join(vp['mainlines_new']) or '无'}，移出 {'、'.join(vp['mainlines_gone']) or '无'}", ""]
+              f"炸板率 {pct(vp['broken_rate'], 0, True)}；最高连板 {num(vp['max_streak'], 0)}；"
+              + (f"成交额 {num(vp['amount_yi'], 0)} 亿；" if vp.get("amount_yi") is not None else "")
+              + f"主线新进 {'、'.join(vp['mainlines_new']) or '无'}，移出 {'、'.join(vp['mainlines_gone']) or '无'}", ""]
     L += [
           "## 四、赚钱效应和大势（只描述现状）", "",
           f"- 中证全指 {num(br['index_close'])}，今天 {pct(br['index_r1'], 2, True)}，5 日 {pct(br['index_r5'], 1, True)}；"
-          f"相对 60 日线 {pct(br['index_vs_ma60'], 1, True)}，相对 250 日线 {pct(br['index_vs_ma250'], 1, True)}；成交额 {num(br['amount_yi'], 0)} 亿",
+          f"相对 60 日线 {pct(br['index_vs_ma60'], 1, True)}，相对 250 日线 {pct(br['index_vs_ma250'], 1, True)}；成交额 {num(br['amount_yi'], 0)} 亿{'（到行情时间为止的累计）' if rep.get('provisional') else ''}",
           f"- 赚钱效应：{br['money_effect']}（个股 20 日涨幅中位数 {pct(br['median_r20'], 1, True)}；站上 20 日线 {pct(br['above20'], 0)}、"
           f"60 日线 {pct(br['above60'], 0)}；60 日新高减新低 {pct(br['new_high_minus_low_60'], 1, True)}）",
           f"- 大势背景：{br['background']}；市场状态：{br['market_state']}", "",
@@ -437,7 +474,7 @@ def weekly(day: pd.Timestamp, status: dict) -> tuple[dict, str]:
         if day - pd.Timedelta(days=7) < dte <= day:
             week.append(json.loads(p.read_text(encoding="utf-8")))
     rep = {"date": f"{day:%Y-%m-%d}", "mode": "weekly", "days": [w["date"] for w in week], "status": status}
-    L = [f"# A股周报（试运行草稿）{day:%Y-%m-%d}", "", "这是试运行生成的草稿，不发送。", ""]
+    L = [f"# A股本周摘要 {day:%Y-%m-%d}", "", "这是数据管线算好的摘要，周报任务照它来写。", ""]
     if not week:
         L.append("本周没有盘后摘要（试运行刚开始，或本周没有交易日）。")
         return rep, "\n".join(L) + "\n"
