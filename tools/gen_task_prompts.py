@@ -17,7 +17,7 @@ PIPE = """【数据管线】
 同一文件夹的 status.json 写明某一天是不是交易日（trading_day：true 是、false 休市、null 说不准），以及当天盘中、盘后摘要各在什么时候写好。
 1. 下载仓库：运行 git clone --depth 1 https://github.com/henrypeng2025/a-share-monitor.git，进入 a-share-monitor 目录。仓库是公开的，不需要登录，也不需要任何添加仓库的工具；目录已存在就 git pull。失败时等 1 分钟再试一次。本任务对仓库只读：不要 git push，不要修改任何文件。
 2. 找到本次要用的摘要文件（见【本次任务】），先读 .md，再按需要读 .json 里的数字。
-3. 摘要文件不存在，或 .json 里的 data_through 不是今天：等 10 分钟后 git pull 再看一次，还没有就再等 10 分钟看一次；仍然没有，就在报告最前面写明“数据管线今天还没有出结果（或只到 X）”，市场数据上网补充并一律标“临时估计”，不得把旧摘要当成今天的。
+3. {stale}
 4. 仓库两次都下载不下来：报告里注明“数据管线不可用”及报错原文前 200 字，改为上网检索，所有判定标“临时估计”。
 """
 
@@ -39,10 +39,10 @@ BACKGROUND = """【背景】
 
 NAMING = """【时间与命名】
 1. 用 python 的 zoneinfo 计算：本任务计划时间（北京时间 {bj}）对应的北京日期，以及同一时刻的悉尼日期和时间。不要手算时差，悉尼的夏令时要考虑，北京没有夏令时。
-2. 报告标题 = 悉尼日期 + 报告名称 + 悉尼时间，例如“2026年12月10日 {name} 悉尼{example_time}”。标题放在 PDF 第一页顶部，也是摘要消息的第一行。
+2. 报告标题 = 悉尼日期 + 报告名称 + 悉尼时间，例如“{example_date} {name} 悉尼{example_time}”。标题放在 PDF 第一页顶部，也是摘要消息的第一行。
 3. PDF 文件名：“YYYYMMDD {name} 悉尼HHMM.pdf”，只用数字、汉字和空格。
 4. 报告里的事件时间同时写北京时间和悉尼时间。
-5. 先确认今天是不是 A 股交易日：results/daily/status.json 的 date 是今天且 trading_day 为 false，就是休市；trading_day 为 true，或今天的摘要文件已经有了，就是交易日；其余情况上网查上交所的休市安排。{holiday}
+5. {holiday}
 """
 
 DISCIPLINE = """【数据纪律】
@@ -61,8 +61,12 @@ DELIVERY = """【PDF 与交付】
 - 运行中出了问题（仓库下载失败、摘要缺失、PDF 生成失败），在摘要消息最后单独一行写明哪一步出错和报错原文前 200 字。
 """
 
+STALE_DAY = '摘要文件不存在，或 .json 里的 data_through 不是今天：等 10 分钟后 git pull 再看一次，还没有就再等 10 分钟看一次；仍然没有，就在报告最前面写明“数据管线今天还没有出结果（或只到 X）”，市场数据上网补充并一律标“临时估计”，不得把旧摘要当成今天的。'
+STALE_WEEK = '本周摘要（今天周日日期的 _weekly.json）不存在：等 10 分钟后 git pull 再看一次，还没有就再等 10 分钟看一次；仍然没有，就改用本周各交易日的 *_close.json 自己汇总，并在报告最前面写明“本周摘要没有生成”。本周最后一个交易日的 *_close.json 也没有的，写明“数据管线只到 X”，缺的部分上网补充并标“临时估计”。'
+HOL_DAY = '先确认今天是不是 A 股交易日：results/daily/status.json 的 date 是今天且 trading_day 为 false，就是休市；trading_day 为 true，或今天的摘要文件已经有了，就是交易日；其余情况上网查上交所的休市安排。'
+
 TASKS = {
-    "A股盘中报告": dict(bj="14:20", example_time="17:20", holiday="休市日不出报告，只发一条 SendUserMessage：“今天 A 股休市”。", body="""【本次任务】生成“A股盘中报告”。计划时间：北京时间 14:20（交易日），距收盘约 40 分钟。篇幅 2–3 页。
+    "A股盘中报告": dict(bj="14:20", example_time="17:20", example_date="2026年12月14日", stale=STALE_DAY, holiday=HOL_DAY + "休市日不出报告，只发一条 SendUserMessage：“今天 A 股休市”。", body="""【本次任务】生成“A股盘中报告”。计划时间：北京时间 14:20（交易日），距收盘约 40 分钟。篇幅 2–3 页。
 定位：盘中快照，回答“今天和昨天比怎么样、钱往哪走、尾盘要注意什么”。用今天的盘中摘要 results/daily/<北京日期>_intraday.md / .json（行情时间约 13:50–14:10，不是收盘数据），和上一交易日的盘后摘要比。
 盘中摘要里的底部阶段和顶部提示是按盘中行情临时算的，写进报告时都注明“盘中临时值，以今晚的盘后报告为准”。
 
@@ -76,7 +80,7 @@ TASKS = {
 7. 两融：摘要里两融数据的日期和近 5 日变化（两融次一交易日上午才公布，盘中报告写前一交易日的）。
 8. 数据状态和来源。
 """),
-    "A股每日完整趋势报告": dict(bj="18:00", example_time="21:00", holiday="休市日不出报告，只发一条 SendUserMessage：“今天 A 股休市”，并写下一个交易日的日期。", body="""【本次任务】生成“A股每日完整趋势报告”（盘后报告）。计划时间：北京时间 18:00（交易日）。篇幅 4–8 页。这是系统的核心报告。
+    "A股每日完整趋势报告": dict(bj="18:00", example_time="21:00", example_date="2026年12月10日", stale=STALE_DAY, holiday=HOL_DAY + "休市日不出报告，只发一条 SendUserMessage：“今天 A 股休市”，并写下一个交易日的日期。", body="""【本次任务】生成“A股每日完整趋势报告”（盘后报告）。计划时间：北京时间 18:00（交易日）。篇幅 4–8 页。这是系统的核心报告。
 定位：今天收盘后的完整判断。用今天的盘后摘要 results/daily/<北京日期>_close.md / .json。
 
 章节：
@@ -93,7 +97,7 @@ TASKS = {
 11. 明天要盯的两种情形：主线延续，或主线分歧。只写各自的观察条件（例如“某主线成交占比继续上升、龙头不破 10 日线”），不判断哪种更可能。
 12. 数据状态（各项数据的日期、没取到的项）和来源列表。
 """),
-    "A股周度战略趋势报告": dict(bj="18:00（周日）", example_time="21:00", holiday="本周没有交易日（长假）时，只发一条 SendUserMessage 说明，并写下周第一个交易日。", body="""【本次任务】生成“A股周度战略趋势报告”。计划时间：北京时间每周日 18:00。篇幅 4–6 页。
+    "A股周度战略趋势报告": dict(bj="18:00（周日）", example_time="21:00", example_date="2026年12月13日", stale=STALE_WEEK, holiday="确认本周（周一到周五）有没有 A 股交易日：本周摘要的 days 列出了本周有盘后摘要的交易日；为空时上网查上交所的休市安排。本周整周休市（长假）时不出报告，只发一条 SendUserMessage 说明，并写下周第一个交易日。", body="""【本次任务】生成“A股周度战略趋势报告”。计划时间：北京时间每周日 18:00。篇幅 4–6 页。
 定位：一周回顾和下周要盯的东西。用本周摘要 results/daily/<北京日期>_weekly.md / .json，以及本周各交易日的盘后摘要（results/daily/ 下本周日期的 *_close.json）和 latest_close.json。
 
 章节：
@@ -111,8 +115,8 @@ TASKS = {
 
 
 def build(name: str, t: dict) -> str:
-    return "\n".join([t["body"], PIPE, RULES, BACKGROUND,
-                      NAMING.format(bj=t["bj"], name=name, example_time=t["example_time"], holiday=t["holiday"]),
+    return "\n".join([t["body"], PIPE.format(stale=t["stale"]), RULES, BACKGROUND,
+                      NAMING.format(bj=t["bj"], name=name, example_time=t["example_time"], example_date=t["example_date"], holiday=t["holiday"]),
                       DISCIPLINE, DELIVERY])
 
 
