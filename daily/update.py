@@ -68,6 +68,17 @@ def main():
                 return
         F.log("今天的盘后摘要没有或不完整，补跑")
         a.mode = "close"
+    if a.strict:
+        # 定时启动的几次可能同时到（GitHub 会把晚到的一起放出来），排在后面的那次到这里再看一眼，已经有了就不重复跑
+        p = OUT / f"{day:%Y-%m-%d}_{a.mode}.json"
+        if p.exists():
+            try:
+                done = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                done = {}
+            if a.mode != "close" or done.get("data_through") == f"{day:%Y-%m-%d}":
+                F.log(f"{p.name} 已经有了，这一次不跑")
+                return
     fails: list[str] = []
     status: dict = {"mode": a.mode, "date": f"{day:%Y-%m-%d}", "run_beijing": f"{now:%Y-%m-%d %H:%M}"}
     marker = F.CACHE / ".updated"
