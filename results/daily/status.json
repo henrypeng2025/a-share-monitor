@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-09",
+ "trading_day": true,
+ "basis": "行情",
+ "calendar_through": "2026-12-31",
+ "intraday": {
+  "quote_time": "2026-12-09 16:15",
+  "written_beijing": "2026-12-09 17:44"
+ },
+ "checked_beijing": "2026-12-09 17:44"
+}
