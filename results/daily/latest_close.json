@@ -5,9 +5,9 @@
  "status": {
   "mode": "close",
   "date": "2026-12-10",
-  "run_beijing": "2026-12-10 16:36",
+  "run_beijing": "2026-12-10 16:42",
   "quote_time": "2026-12-10 16:15",
-  "attempt": 2,
+  "attempt": 3,
   "stocks": {
    "rows_today": 5222,
    "codes_quoted": 5225,
@@ -132,6 +132,8 @@
    "dd_at_signal": -0.0792,
    "new_today": false,
    "last_reset": "2026-12-10",
+   "last_reset_why": "市场底确认",
+   "reset_days_ago": 0,
    "dd120_now": -0.244,
    "below_ma60_days": 108,
    "above_ma60_days": 0,
