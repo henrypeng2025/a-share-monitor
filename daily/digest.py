@@ -344,6 +344,27 @@ def intraday_log(rep: dict, day: pd.Timestamp) -> dict:
     return out
 
 
+def review_prev(rep: dict, st: pd.DataFrame, day: pd.Timestamp) -> dict | None:
+    """次日复核：两融、上交所 ETF 份额第二天才公布，上一交易日的判断当时用的是更早的数。
+    用现在的数据重算上一交易日的底部阶段和托底标记，和当时摘要写的比。只读，不改任何判定。"""
+    prev = sorted(p for p in OUT.glob("*_close.json") if DATED.match(p.name) and p.name[:10] < f"{day:%Y-%m-%d}")
+    if not prev:
+        return None
+    q = json.loads(prev[-1].read_text(encoding="utf-8"))
+    pd_ = pd.Timestamp(q["data_through"])
+    if pd_ not in st.index:
+        return None
+    qd = q.get("data") or {}
+    upto = st.loc[:pd_]
+    now_sup = {"large": bool(upto["prop_large"].tail(5).fillna(False).any()),
+               "small": bool(upto["prop_small"].tail(5).fillna(False).any())}
+    then_sup = {"large": bool(q["funds"].get("support_large_recent")), "small": bool(q["funds"].get("support_small_recent"))}
+    return {"prev_date": q["data_through"], "stage_then": q["bottom"]["stage"], "stage_now": str(st.loc[pd_, "bottom_stage"]),
+            "margin_then": qd.get("margin"), "margin_now": rep["data"].get("margin"),
+            "etf_then": qd.get("etf_sse"), "etf_now": rep["data"].get("etf_sse"),
+            "support_then": then_sup, "support_now": now_sup}
+
+
 def vs_prev(rep: dict, day: pd.Timestamp) -> dict | None:
     """和上一个交易日的盘后摘要比。"""
     prev = sorted(p for p in OUT.glob("*_close.json") if DATED.match(p.name) and p.name[:10] < f"{day:%Y-%m-%d}")
@@ -596,6 +617,10 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     rep["data"] = {"stocks_market_daily": lastd(m["n"]), "index_000985": lastd(idx), "margin": lastd(mg["bal"]) if len(mg) else None,
                    "etf_sse": rep["funds"]["etf_as_of"], "cnh": lastd(series_from("cnh_sina", "date", "close")),
                    "fails": status.get("fails", [])}
+    try:
+        rep["bottom"]["review_prev"] = review_prev(rep, st, day)
+    except Exception as e:  # noqa: BLE001  复核只是附加信息，出错不能影响摘要
+        rep["bottom"]["review_prev"] = {"error": str(e)[:120]}
     return rep
 
 
@@ -709,6 +734,26 @@ def decline_lines(rep: dict) -> list[str]:
     return L
 
 
+def review_lines(rv: dict | None) -> list[str]:
+    if not rv:
+        return []
+    if rv.get("error"):
+        return [f"- 次日复核：没算出来（{rv['error']}）"]
+    if rv["margin_then"] == rv["margin_now"] and rv["etf_then"] == rv["etf_now"]:
+        return [f"- 次日复核：两融、上交所 ETF 份额还没有比 {rv['prev_date']} 摘要更新的数，暂不复核"]
+    nm = {"large": "大盘", "small": "小盘"}
+    diff = [f"{nm[k]}托底 {'有' if rv['support_then'][k] else '无'} → {'有' if rv['support_now'][k] else '无'}"
+            for k in ("large", "small") if rv["support_then"][k] != rv["support_now"][k]]
+    same = rv["stage_then"] == rv["stage_now"] and not diff
+    head = (f"- 次日复核：{rv['prev_date']} 的判断当时用的两融到 {rv['margin_then'] or '—'}、上交所 ETF 份额到 {rv['etf_then'] or '—'}；"
+            f"用现在的数（两融到 {rv['margin_now'] or '—'}、ETF 到 {rv['etf_now'] or '—'}）重算：")
+    if same:
+        return [head + f"底部阶段仍是“{rv['stage_now']}”，稳市资金托底标记不变，**结论不变**"]
+    return [head + f"**有变化**——底部阶段 {rv['stage_then']} → {rv['stage_now']}"
+            + ("；" + "；".join(diff) if diff else "")
+            + "。当天摘要不改，以今天这一行为准"]
+
+
 def render(rep: dict) -> str:
     mode = MODE_CN[rep["mode"]]
     b, t, br, sh, fu, rk = rep["bottom"], rep["top"], rep["breadth"], rep["short"], rep["funds"], rep["risk"]
@@ -730,6 +775,7 @@ def render(rep: dict) -> str:
           f"- 中证全指距 52 周高点：{pct(b['drawdown_52w'])}",
           f"- 最近一次政策底：{b['policy_bottom_last'] or '无'}；二次探底中：{'是' if b['second_dip'] else '否'}",
           f"- 最近一次市场底确认：{b['market_bottom_last'] or '无'}",
+          *review_lines(b.get("review_prev")),
           "- 确认市场底的三项（近 60 个交易日出现过恐慌后，满足其中两项）：" + "；".join(f"{k} {'✓' if v else '✗'}" for k, v in b.get("confirm_items", {}).items()),
           *gap_lines(b),
           f"- {b['record']}", "",
