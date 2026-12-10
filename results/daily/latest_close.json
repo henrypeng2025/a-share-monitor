@@ -5,9 +5,9 @@
  "status": {
   "mode": "close",
   "date": "2026-12-10",
-  "run_beijing": "2026-12-10 16:20",
+  "run_beijing": "2026-12-10 16:36",
   "quote_time": "2026-12-10 16:15",
-  "attempt": 1,
+  "attempt": 2,
   "stocks": {
    "rows_today": 5222,
    "codes_quoted": 5225,
@@ -33,11 +33,11 @@
   },
   "margin": {
    "sh_rows": 8,
-   "sz_rows": 1
+   "sz_rows": 0
   },
   "etf": {
-   "rows": 941,
-   "days_tried": 2
+   "rows": 0,
+   "days_tried": 1
   },
   "fx": {
    "cnh_last": "2026-12-09",
@@ -52,7 +52,7 @@
   "fails": []
  },
  "bottom": {
-  "stage": "政策底已现",
+  "stage": "市场底确认",
   "drawdown_52w": -0.2511,
   "gaps": {
    "index_to_ma60": 0.0501,
@@ -96,11 +96,11 @@
   "index_vs_ma60": -0.0477,
   "above20_min20": 0.0698,
   "panic_within_60d": true,
-  "confirm_today": false,
+  "confirm_today": true,
   "policy_bottom_last": "2026-10-19",
   "policy_pre_low": 5282.71,
   "second_dip": true,
-  "market_bottom_last": "2024-09-27",
+  "market_bottom_last": "2026-12-10",
   "record": "市场底的历史战绩：2016 年以来确认 22 次，60 个交易日后中证全指上涨的占 77%（平时 50%）；2010–2015 年 14 次，64%（平时 46%），方向一致但次数少、统计上没站稳。"
  },
  "top": {
@@ -127,11 +127,11 @@
   ],
   "rally_min": 0.2,
   "tier2_trend_break": {
-   "active": true,
+   "active": false,
    "last_signal": "2026-07-08",
    "dd_at_signal": -0.0792,
    "new_today": false,
-   "last_reset": "2026-06-22",
+   "last_reset": "2026-12-10",
    "dd120_now": -0.244,
    "below_ma60_days": 108,
    "above_ma60_days": 0,
@@ -756,11 +756,11 @@
   "mainlines_gone": [],
   "bottom_stage": [
    "政策底已现",
-   "政策底已现"
+   "市场底确认"
   ],
   "trend_break": [
    true,
-   true
+   false
   ]
  },
  "data": {
