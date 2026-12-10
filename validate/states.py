@@ -278,7 +278,9 @@ def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series,
     c2 = (a20 > 0.60) & (a20.rolling(20).min() < 0.15)
     # “有新主线”一项按主线规则几乎每天成立，起不到确认作用，2026-12-09 用户同意去掉（判定规则 v0.7）
     if len(mg):
-        bal = mg["bal"].reindex(idx.index)
+        # 融资余额第二天才公布：当天没有就用最近一个已公布的值（最多往前 3 天），和摘要里显示的第三项一致。
+        # 2026-12-10 前这里不往前补，实盘里最新一天这一项永远不成立，阶段和摘要显示对不上。
+        bal = mg["bal"].reindex(idx.index, method="ffill", limit=3)
         c4 = (bal > bal.shift(10)) & (bal.shift(10) < bal.shift(30))
     else:
         c4 = pd.Series(False, index=idx.index)
