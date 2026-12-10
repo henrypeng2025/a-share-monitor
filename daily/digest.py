@@ -72,11 +72,12 @@ def tier2_state(idx: pd.Series, m: pd.DataFrame, mb: pd.Series) -> dict:
     dd120 = idx / idx.rolling(120, min_periods=60).max() - 1
     cond = below3 & (dd120 <= -0.05) & (m["above20"] < 0.40)
     above5 = (idx > ma60).rolling(5).sum() == 5
-    armed, active, last_sig, last_reset = True, False, None, None
+    armed, active, last_sig, last_reset, reset_why, reset_i = True, False, None, None, None, None
     hist_active = []
     for i, d in enumerate(idx.index):
         if not armed and (above5.iloc[i] or bool(mb.iloc[i])):
-            armed, active, last_reset = True, False, d
+            armed, active, last_reset, reset_i = True, False, d, i
+            reset_why = "市场底确认" if bool(mb.iloc[i]) else "连续 5 天站回 60 日线"
         if armed and cond.iloc[i]:
             armed, active, last_sig = False, True, d
         hist_active.append(active)
@@ -85,6 +86,7 @@ def tier2_state(idx: pd.Series, m: pd.DataFrame, mb: pd.Series) -> dict:
             "dd_at_signal": f(dd120[last_sig]) if last_sig is not None else None,
             "new_today": bool(active and last_sig == d),
             "last_reset": f"{last_reset:%Y-%m-%d}" if last_reset is not None else None,
+            "last_reset_why": reset_why, "reset_days_ago": int(len(idx) - 1 - reset_i) if reset_i is not None else None,
             "dd120_now": f(dd120.iloc[-1]), "below_ma60_days": int((idx < ma60)[::-1].cumprod().sum()),
             "above_ma60_days": int((idx > ma60)[::-1].cumprod().sum()), "index_to_ma60": f(ma60.iloc[-1] / idx.iloc[-1] - 1),
             "above20_now": f(m["above20"].iloc[-1])}
@@ -737,6 +739,10 @@ def render(rep: dict) -> str:
                  f"{'，今天新报出' if t2['new_today'] else ''}）。中证全指连续 5 天站回 60 日线或市场底确认后解除。"
                  + (f"现在已连续站上 {t2.get('above_ma60_days', 0)} 天（要 5 天）" if t2.get("above_ma60_days") else
                     f"现在在 60 日线下方，还要涨 {pct(t2.get('index_to_ma60'), 1)} 才回到 60 日线") + "。")
+    elif t2.get("last_reset") and t2.get("last_signal") and t2["last_reset"] >= t2["last_signal"] and (t2.get("reset_days_ago") or 0) <= 20:
+        ago = "今天" if t2.get("reset_days_ago") == 0 else f"{t2['reset_days_ago']} 个交易日前"
+        L.append(f"- **第二档·趋势转坏：已解除**（{t2['last_reset']}，{ago}；原因：{t2.get('last_reset_why') or '解除条件成立'}；"
+                 f"这一次是 {t2['last_signal']} 报出的）。现在距近 120 日高点 {pct(t2['dd120_now'])}，站上 20 日线的个股 {pct(t2['above20_now'], 0)}")
     else:
         L.append(f"- 第二档·趋势转坏：未出现（现在距近 120 日高点 {pct(t2['dd120_now'])}，站上 20 日线的个股 {pct(t2['above20_now'], 0)}）")
     rm = t.get("rally_min", 0.20)
@@ -772,7 +778,12 @@ def render(rep: dict) -> str:
               + "；跌得最多 " + "、".join(f"{x['name']} {pct(x['ret'], 1, True)}" for x in fl["bottom_ret"]) + "。", ""]
     vp = rep.get("vs_prev_close")
     if vp:
-        L += [f"和上一交易日（{vp['prev_date']}）收盘比：赚钱效应 {vp['money_effect'][0]} → {vp['money_effect'][1]}；"
+        chg = ""
+        if vp.get("bottom_stage") and vp["bottom_stage"][0] != vp["bottom_stage"][1]:
+            chg += f"**底部阶段 {vp['bottom_stage'][0]} → {vp['bottom_stage'][1]}**；"
+        if vp.get("trend_break") and vp["trend_break"][0] != vp["trend_break"][1]:
+            chg += "**第二档·趋势转坏 " + ("生效中 → 已解除" if vp["trend_break"][0] else "未出现 → 新报出") + "**；"
+        L += [f"和上一交易日（{vp['prev_date']}）收盘比：{chg}赚钱效应 {vp['money_effect'][0]} → {vp['money_effect'][1]}；"
               f"站上 20 日线 {pct(vp['above20'], 1, True)}；涨停 {num(vp['limit_up'], 0)}、跌停 {num(vp['limit_down'], 0)}（家数变化）；"
               f"炸板率 {pct(vp['broken_rate'], 0, True)}；最高连板 {num(vp['max_streak'], 0)}；"
               + (f"成交额 {num(vp['amount_yi'], 0)} 亿；" if vp.get("amount_yi") is not None else "")
