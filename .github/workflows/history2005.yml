@@ -1,0 +1,154 @@
+name: history2005
+# 2005–2009 年样本外检验（用户 2026-12-11 同意）：下载 2005–2009 年数据 → 数据检查 → 检查通过才跑一次检验。
+# 原始数据只存在单独的 Actions 缓存（ashare-raw2005-…），和每天管线用的 ashare-raw-v1-… 分开，不碰每天的管线，也和美股仓库无关。
+# 公开仓库只提交 results/history/data_check_2005.md 和 results/validation/heldout_2005.*（统计数字）。
+# 触发：修改 history/RUN2005，或在 Actions 页面手动运行。
+on:
+  push:
+    branches: [main]
+    paths: ["history/RUN2005"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: history2005
+  cancel-in-progress: false
+
+jobs:
+  universe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: python history/download_2005.py --universe
+      - uses: actions/cache/save@v4
+        with:
+          path: data/cache2005/universe.parquet
+          key: ashare-raw2005-universe-${{ github.run_id }}
+
+  stocks:
+    needs: universe
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/cache2005/universe.parquet
+          key: ashare-raw2005-universe-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - run: python history/download_2005.py --shard ${{ matrix.shard }} --nshards 3
+      - uses: actions/cache/save@v4
+        with:
+          path: |
+            data/cache2005/stocks_s${{ matrix.shard }}.parquet
+            data/cache2005/stocks_s${{ matrix.shard }}_log.json
+          key: ashare-raw2005-s${{ matrix.shard }}-${{ github.run_id }}
+
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: python history/download_2005.py --index
+      - uses: actions/cache/save@v4
+        with:
+          path: data/cache2005/misc_index_csindex.parquet
+          key: ashare-raw2005-index-${{ github.run_id }}
+
+  merge:
+    needs: [stocks, index]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/cache2005/universe.parquet
+          key: ashare-raw2005-universe-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/cache2005/stocks_s0.parquet
+            data/cache2005/stocks_s0_log.json
+          key: ashare-raw2005-s0-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/cache2005/stocks_s1.parquet
+            data/cache2005/stocks_s1_log.json
+          key: ashare-raw2005-s1-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/cache2005/stocks_s2.parquet
+            data/cache2005/stocks_s2_log.json
+          key: ashare-raw2005-s2-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/cache2005/misc_index_csindex.parquet
+          key: ashare-raw2005-index-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Merge and data check (fails = the test does not run)
+        run: python history/download_2005.py --merge
+      - name: Save merged raw data (private cache, separate from the daily pipeline's)
+        uses: actions/cache/save@v4
+        with:
+          path: data/cache2005
+          key: ashare-raw2005-v1-${{ github.run_id }}
+      - name: Commit data check
+        if: always()
+        run: |
+          python tools/privacy_check.py results/history/data_check_2005.md || exit 1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/history/data_check_2005.md
+          git commit -m "history: 2005–2009 年数据检查 $(date -u +%FT%TZ)" || { echo "nothing to commit"; exit 0; }
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
+
+  validate:
+    needs: merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/cache2005
+          key: ashare-raw2005-v1-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: 2005–2009 held-out test (pre-registered, run once)
+        run: python validate/heldout_2005.py
+      - name: Privacy check
+        run: python tools/privacy_check.py results/validation/heldout_2005.md results/validation/heldout_2005.json
+      - name: Commit results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/validation/heldout_2005.md results/validation/heldout_2005.json
+          git commit -m "validate: 2005–2009 年样本外检验 $(date -u +%FT%TZ)" || { echo "nothing to commit"; exit 0; }
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
