@@ -1,0 +1,187 @@
+{
+ "version": "probe-2005 v1 (2026-12-11)",
+ "run_bj": "2026-12-11 19:48",
+ "minutes": 34.0,
+ "trade_days": 1215,
+ "universe": 1745,
+ "delisted": 228,
+ "list_date_missing": 0,
+ "fails": [],
+ "stocks": {
+  "ok": 1745,
+  "none": 0,
+  "fail": 0
+ },
+ "no_data_delisted_by_year": {},
+ "no_data_current": 0,
+ "delisted_with_data": {
+  "n": 228,
+  "last_within_60d_of_delist": 183,
+  "gap_days_median": 21.0
+ },
+ "by_year": {
+  "2005": {
+   "days": 242,
+   "expected_avg": 1360,
+   "rows_avg": 1296,
+   "rows_min": 1165,
+   "no_source_avg": 0.0,
+   "no_source_share": 0.0,
+   "traded_share": 0.953
+  },
+  "2006": {
+   "days": 241,
+   "expected_avg": 1364,
+   "rows_avg": 1193,
+   "rows_min": 1055,
+   "no_source_avg": 0.0,
+   "no_source_share": 0.0,
+   "traded_share": 0.874
+  },
+  "2007": {
+   "days": 242,
+   "expected_avg": 1464,
+   "rows_avg": 1334,
+   "rows_min": 1220,
+   "no_source_avg": 0.0,
+   "no_source_share": 0.0,
+   "traded_share": 0.911
+  },
+  "2008": {
+   "days": 246,
+   "expected_avg": 1575,
+   "rows_avg": 1462,
+   "rows_min": 1359,
+   "no_source_avg": 0.0,
+   "no_source_share": 0.0,
+   "traded_share": 0.928
+  },
+  "2009": {
+   "days": 244,
+   "expected_avg": 1619,
+   "rows_avg": 1536,
+   "rows_min": 1437,
+   "no_source_avg": 0.0,
+   "no_source_share": 0.0,
+   "traded_share": 0.949
+  }
+ },
+ "events": {
+  "2007-02-27": {
+   "note": "大跌",
+   "expected": 1429,
+   "rows": 1324,
+   "down95": 930,
+   "up95": 5,
+   "down5": 1156
+  },
+  "2007-05-30": {
+   "note": "印花税上调后大跌",
+   "expected": 1452,
+   "rows": 1300,
+   "down95": 895,
+   "up95": 10,
+   "down5": 1116
+  },
+  "2007-06-04": {
+   "note": "再次大跌",
+   "expected": 1450,
+   "rows": 1326,
+   "down95": 930,
+   "up95": 1,
+   "down5": 1157
+  },
+  "2008-04-24": {
+   "note": "印花税下调后大涨",
+   "expected": 1550,
+   "rows": 1414,
+   "down95": 7,
+   "up95": 1023,
+   "down5": 8
+  },
+  "2008-09-19": {
+   "note": "三项救市措施后大涨",
+   "expected": 1601,
+   "rows": 1512,
+   "down95": 3,
+   "up95": 1397,
+   "down5": 3
+  },
+  "2009-08-31": {
+   "note": "大跌",
+   "expected": 1615,
+   "rows": 1526,
+   "down95": 383,
+   "up95": 4,
+   "down5": 1221
+  }
+ },
+ "low_days": {
+  "n": 0,
+  "sample": []
+ },
+ "fields_sample": {
+  "n": 150,
+  "float_has_2005_2008": 149,
+  "float_first_before_2005": 150,
+  "hfq_has_2005_2008": 145,
+  "hfq_first_before_2005": 150,
+  "errors": 0
+ },
+ "index": {
+  "000985": {
+   "rows": 1216,
+   "first": "2005-01-01",
+   "last": "2009-12-31",
+   "missing_days": 0,
+   "missing_sample": [],
+   "first_close": 984.4
+  },
+  "000852": {
+   "rows": 1216,
+   "first": "2005-01-01",
+   "last": "2009-12-31",
+   "missing_days": 0,
+   "missing_sample": [],
+   "first_close": 989.98
+  },
+  "000300": {
+   "rows": 1216,
+   "first": "2005-01-01",
+   "last": "2009-12-31",
+   "missing_days": 0,
+   "missing_sample": [],
+   "first_close": 982.79
+  },
+  "sh000001_tx": {
+   "rows_2005_2009": 1215
+  }
+ },
+ "sw": {
+  "l2": {
+   "n": 124,
+   "got": 124,
+   "from_2005_or_earlier": 42,
+   "from_2009_or_earlier": 44,
+   "first_year_counts": {
+    "1999": 41,
+    "2000": 1,
+    "2007": 2,
+    "2011": 4,
+    "2014": 21,
+    "2021": 55
+   }
+  },
+  "member_hist": {
+   "rows": 12944,
+   "stocks": 5946,
+   "earliest": "1990-01-01",
+   "stocks_with_record_by_2005": 1378,
+   "stocks_with_record_by_2009": 1783
+  }
+ },
+ "margin": {
+  "sse_first": "2010-03-31",
+  "rows_to_2010_06": 61
+ }
+}
