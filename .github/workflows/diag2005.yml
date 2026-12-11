@@ -1,0 +1,36 @@
+name: diag2005
+# 2005–2009 年检验的补充说明（只描述，不是检验）。用 history2005.yml 存下的单独缓存，不碰每天管线的缓存。
+on:
+  push:
+    branches: [main]
+    paths: ["validate/diag_2005.py", ".github/workflows/diag2005.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: diag2005
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/cache2005
+          key: ashare-raw2005-v1-none
+          restore-keys: ashare-raw2005-v1-
+          fail-on-cache-miss: true
+      - run: python validate/diag_2005.py
+      - run: python tools/privacy_check.py results/validation/diag_2005.md
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/validation/diag_2005.md
+          git commit -m "validate: 2005–2009 年检验补充说明 $(date -u +%FT%TZ)" || { echo "nothing to commit"; exit 0; }
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
