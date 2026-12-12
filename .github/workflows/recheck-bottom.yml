@@ -1,0 +1,36 @@
+name: recheck-bottom
+# 2026-12-12 一次性复核：市场底的融资余额一项改成用最近已公布的值（2026-12-10）后，
+# 重跑 heldout_bottom.py，看历史战绩（2016 年以来 22 次、77%；2010–2015 年 14 次、64%）有没有变。
+# 结果文件没变就不提交；变了就提交新结果。只能在 Actions 页面手动运行。
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - name: Restore raw data (private cache)
+        uses: actions/cache/restore@v4
+        with:
+          path: data/cache
+          key: ashare-raw-v1-none
+          restore-keys: ashare-raw-v1-
+          fail-on-cache-miss: true
+      - run: python validate/panel.py
+      - run: python validate/mainline.py
+      - run: python validate/heldout_bottom.py
+      - run: git diff --stat results/validation/ ; git diff results/validation/heldout_bottom.md | head -80
+      - run: python tools/privacy_check.py results/validation
+      - name: Commit results (only if changed)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/validation/heldout_bottom.md results/validation/heldout_bottom.json
+          git commit -m "recheck: 市场底历史战绩复核 $(date -u +%FT%TZ)" || { echo "没有变化"; exit 0; }
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
