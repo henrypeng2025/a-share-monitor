@@ -183,11 +183,56 @@ def money_effect(m: pd.DataFrame) -> pd.Series:
 
 
 def background(idx: pd.Series, m: pd.DataFrame) -> pd.Series:
-    """第 7 节大势背景（不含政策和汇率修正，这一版没有政策分）。"""
+    """第 7 节大势背景的基础判定（政策和汇率修正在 background_adjust 里做）。"""
     ma60 = idx.rolling(60).mean()
     up = (idx > ma60) & (ma60 > ma60.shift(10)) & (m["above60"].reindex(idx.index) > 0.50)
     dn = (idx < ma60) & (ma60 < ma60.shift(10)) & (m["above60"].reindex(idx.index) < 0.40)
     return pd.Series(np.select([up, dn], ["顺风", "逆风"], "中性"), index=idx.index)
+
+
+def read_cnh() -> pd.Series:
+    """离岸人民币（美元兑人民币）收盘，新浪日线，缓存 misc_cnh_sina。数值上升 = 人民币贬值。"""
+    p = CACHE / "misc_cnh_sina.parquet"
+    if not p.exists():
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
+    x = pd.read_parquet(p)
+    s = pd.Series(pd.to_numeric(x["close"], errors="coerce").values,
+                  index=pd.to_datetime(x["date"].astype(str).str.slice(0, 10), format="mixed", errors="coerce"))
+    s = s[s.index.notna()].dropna().sort_index()
+    return s[~s.index.duplicated(keep="last")]
+
+
+def policy_decayed(index: pd.DatetimeIndex, ev: pd.DataFrame, half: int = 20, window: int = 60) -> pd.Series:
+    """政策事件分按交易日衰减后的累计：事件后 t 个交易日贡献 = 分数 × 0.5^(t/half)，只算近 window 个交易日内的事件。
+    非交易日公布的事件从下一个交易日算起（t = 0）。"""
+    out = np.zeros(len(index))
+    if ev is None or not len(ev):
+        return pd.Series(out, index=index)
+    for d, sc in zip(pd.to_datetime(ev["date"]), pd.to_numeric(ev["score"], errors="coerce")):
+        if pd.isna(sc) or sc == 0:
+            continue
+        i = index.searchsorted(d)
+        if i >= len(index):
+            continue
+        t = np.arange(min(window, len(index) - i))
+        out[i:i + len(t)] += sc * 0.5 ** (t / half)
+    return pd.Series(out, index=index)
+
+
+def background_adjust(bg: pd.Series, idx: pd.Series, ev: pd.DataFrame, cnh: pd.Series) -> pd.DataFrame:
+    """第 7 节修正：政策事件分 60 日累计（衰减后）不高于 −3，或离岸人民币 60 个交易日贬值超过 3%，顺风降为中性。
+    只改顺风→中性，不动逆风和中性。离岸人民币当天没有就用最近一个值（最多往前 3 天）。"""
+    pol = policy_decayed(idx.index, ev)
+    c = cnh.reindex(idx.index, method="ffill", limit=3) if len(cnh) else pd.Series(np.nan, index=idx.index)
+    dep = c / c.shift(60) - 1
+    why = pd.Series("", index=idx.index, dtype=object)
+    why[pol <= -3] = "政策事件分 60 日累计（衰减后）不高于 −3"
+    cnh_bad = dep > 0.03
+    why[cnh_bad & (why == "")] = "离岸人民币 60 个交易日贬值超过 3%"
+    why[cnh_bad & (pol <= -3)] = "政策事件分 60 日累计不高于 −3，且离岸人民币 60 个交易日贬值超过 3%"
+    hit = (bg == "顺风") & (why != "")
+    return pd.DataFrame({"background": bg.where(~hit, "中性"), "background_raw": bg,
+                         "background_why": why.where(hit, ""), "bg_policy60": pol, "bg_cnh60": dep}, index=idx.index)
 
 
 def market_state(idx: pd.Series, m: pd.DataFrame) -> pd.Series:
@@ -292,6 +337,8 @@ def bottoms(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, i1000: pd.Series,
         x1, x2 = i1000.reindex(idx.index), i2000.reindex(idx.index)
         sm = (x1 > x1.rolling(60).mean()) & (x2 > x2.rolling(60).mean()) & (amt5 > amt20 * 1.2) & c2
     b["small_bottom"] = sm
+    # 中证 2000 / 1000 当天没有数时这一项判断不了（2026-12-12 起单独标出来，不当成“未确认”）
+    b["small_bottom_known"] = (i1000.reindex(idx.index).notna() & i2000.reindex(idx.index).notna()) if len(i1000) and len(i2000) else False
     b["drawdown"] = dd
 
     # 稳市资金：指数当天跌超 1% 或 5 天跌超 3%，同时某组上交所 ETF 近 5 日净申购比例
@@ -349,9 +396,9 @@ def main():
     mm = m.reindex(idx.index)
     st["emotion"] = emotion(mm, emotion_params())
     st["money"] = money_effect(mm)
-    st["background"] = background(idx, mm)
-    st["market_state"] = market_state(idx, mm)
     ev = policy_events()
+    st = st.join(background_adjust(background(idx, mm), idx, ev, read_cnh()))
+    st["market_state"] = market_state(idx, mm)
     etf = etf_groups(idx)
     ms = mainline_signals(idx)
     st = st.join(tops(idx, mm, mg, ev, ms)).join(bottoms(idx, mm, mg, read_index("000852"), read_index("932000"), ev, etf, ms))

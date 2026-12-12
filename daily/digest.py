@@ -577,6 +577,9 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
                       "above250": f(mm["above250"].iloc[-1]), "new_high_minus_low_60": f(mm["nh_nl60"].iloc[-1]),
                       "strong_follow_5d": f(mm["strong_follow"].iloc[-1]),
                       "background": str(st["background"].iloc[-1]), "market_state": str(st["market_state"].iloc[-1]),
+                      "background_why": str(st["background_why"].iloc[-1]) if "background_why" in st else "",
+                      "bg_policy60": round(float(st["bg_policy60"].iloc[-1]), 2) if "bg_policy60" in st else None,
+                      "bg_cnh60": (round(float(st["bg_cnh60"].iloc[-1]), 4) if "bg_cnh60" in st and pd.notna(st["bg_cnh60"].iloc[-1]) else None),
                       "index_close": f(idx.iloc[-1]), "index_r1": f(idx.iloc[-1] / idx.iloc[-2] - 1),
                       "index_r5": f(idx.iloc[-1] / idx.iloc[-6] - 1), "index_vs_ma60": f(idx.iloc[-1] / idx.tail(60).mean() - 1),
                       "index_vs_ma250": f(idx.iloc[-1] / idx.tail(250).mean() - 1),
@@ -845,7 +848,8 @@ def render(rep: dict) -> str:
           f"相对 60 日线 {pct(br['index_vs_ma60'], 1, True)}，相对 250 日线 {pct(br['index_vs_ma250'], 1, True)}；成交额 {num(br['amount_yi'], 0)} 亿{'（到行情时间为止的累计）' if rep.get('provisional') else ''}",
           f"- 赚钱效应：{br['money_effect']}（个股 20 日涨幅中位数 {pct(br['median_r20'], 1, True)}；站上 20 日线 {pct(br['above20'], 0)}、"
           f"60 日线 {pct(br['above60'], 0)}；60 日新高减新低 {pct(br['new_high_minus_low_60'], 1, True)}）",
-          f"- 大势背景：{br['background']}；市场状态：{br['market_state']}", "",
+          f"- 大势背景：{br['background']}" + (f"（本来是顺风，因{br['background_why']}，降为中性）" if br.get("background_why") else "")
+          + f"；市场状态：{br['market_state']}", "",
           "## 五、短线数字（只描述，括号里是在近一年里的位置）", "",
           f"- 涨停 {num(sh['limit_up'], 0)} 家（{pct(sh['limit_up_pct250'], 0)}）；跌停 {num(sh['limit_down'], 0)} 家（{pct(sh['limit_down_pct250'], 0)}）",
           f"- 炸板率 {pct(sh['broken_rate'], 0)}（{pct(sh['broken_rate_pct250'], 0)}）；最高连板 {num(sh['max_streak'], 0)}（{pct(sh['max_streak_pct250'], 0)}）；"

@@ -14,6 +14,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -183,6 +184,20 @@ def _append(name: str, new: pd.DataFrame, keys: list[str], date_col: str | None 
     return int(len(new))
 
 
+INDEX_EM = {"932000": "2.932000"}   # 腾讯、新浪都没有中证 2000（2026-12-12 测过），用东方财富 push2 实时
+
+
+def em_quote(secid: str) -> dict | None:
+    """东方财富 push2 单只实时报价（只请求一次，避免被限流）。f43 现价×100，f60 昨收×100，f48 成交额（元），f86 行情时间戳。"""
+    url = f"https://push2.eastmoney.com/api/qt/stock/get?secid={secid}&fields=f43,f48,f57,f58,f60,f86"
+    d = requests.get(url, headers=UA, timeout=15).json().get("data") or {}
+    if not d or not d.get("f43") or d.get("f43") == "-":
+        return None
+    ts = pd.Timestamp(dt.datetime.fromtimestamp(int(d["f86"]), ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)) if d.get("f86") else None
+    return {"price": float(d["f43"]) / 100, "prev": float(d["f60"]) / 100 if d.get("f60") else None,
+            "amount": float(d["f48"]) if d.get("f48") not in (None, "-") else None, "ts": ts}
+
+
 def update_index(day: pd.Timestamp, fails: list[str]) -> dict:
     import akshare as ak
     start = (day - pd.Timedelta(days=30)).strftime("%Y%m%d")
@@ -211,6 +226,19 @@ def update_index(day: pd.Timestamp, fails: list[str]) -> dict:
                     got[c] = f"{day:%Y-%m-%d}"
         except Exception as e:  # noqa: BLE001
             fails.append(f"腾讯指数行情：{clean(e, 80)}")
+    for c, secid in INDEX_EM.items():
+        if got.get(c, "") >= f"{day:%Y-%m-%d}":
+            continue
+        try:
+            r = retry(lambda: em_quote(secid))
+            if r and r["ts"] is not None and r["ts"].normalize() == day:
+                frames.append(pd.DataFrame([{"index": c, "日期": f"{day:%Y-%m-%d}", "收盘": r["price"],
+                                             "成交金额": (r["amount"] or 0) / 1e8, "src": "em_quote"}]))
+                got[c] = f"{day:%Y-%m-%d}"
+            else:
+                fails.append(f"东方财富 {c}：没有当天的行情（{r['ts'] if r else '空'}）")
+        except Exception as e:  # noqa: BLE001
+            fails.append(f"东方财富 {c}：{clean(e, 80)}")
     n = _append("index_csindex", pd.concat(frames, ignore_index=True) if frames else None, ["index", "日期"], "日期")
     return {"rows": n, "latest": got}
 
@@ -266,6 +294,19 @@ def update_etf(day: pd.Timestamp, cal: list[pd.Timestamp], fails: list[str]) -> 
     return {"rows": n, "days_tried": len(days[-15:])}
 
 
+def cnh_realtime() -> dict | None:
+    """新浪离岸人民币实时报价 fx_susdcnh：第 1 段时间，第 9 段最新价，最后一段北京日期（2026-12-12 测过）。"""
+    t = requests.get("https://hq.sinajs.cn/list=fx_susdcnh", headers={**UA, "Referer": "https://finance.sina.com.cn/"}, timeout=15).text
+    body = t[t.find('"') + 1: t.rfind('"')]
+    f = body.split(",")
+    if len(f) < 10 or not f[-1][:4].isdigit():
+        return None
+    px = _f(f[8])
+    if not px > 0:
+        px = _f(f[1])
+    return {"date": f[-1][:10], "time": f[0], "price": px} if px > 0 else None
+
+
 def update_fx(fails: list[str]) -> dict:
     import akshare as ak
     info = {}
@@ -277,6 +318,15 @@ def update_fx(fails: list[str]) -> dict:
         rows = [x.split(",") for x in body.split("|") if x.count(",") >= 4]
         df = pd.DataFrame(rows).iloc[:, :5]
         df.columns = ["date", "open", "low", "high", "close"]
+        try:
+            rt = cnh_realtime()
+            if rt and rt["date"] >= str(df["date"].iloc[-1]):
+                df = df[df["date"].astype(str) != rt["date"]]
+                df = pd.concat([df, pd.DataFrame([{"date": rt["date"], "open": None, "low": None, "high": None,
+                                                    "close": rt["price"]}])], ignore_index=True)
+                info["cnh_rt"] = f"{rt['date']} {rt['time']}"
+        except Exception as e:  # noqa: BLE001
+            fails.append(f"离岸人民币实时：{clean(e, 80)}")
         _write("cnh_sina", df)
         info["cnh_last"] = str(df["date"].iloc[-1])
     except Exception as e:  # noqa: BLE001

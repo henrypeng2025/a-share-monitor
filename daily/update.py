@@ -151,10 +151,15 @@ def main():
     if (status["stocks"].get("rows_today") or 0) < 4000:
         raise SystemExit(f"今天能用的个股行情只有 {status['stocks'].get('rows_today')} 只，太少，停止（不存回缓存）")
     status["index"] = F.update_index(day, fails)
+    # 两融、上交所 ETF 份额前一交易日的数当天早上就公布了，盘中也取（2026-12-12 起；测过各只要几秒）。
+    # 盘中取到的只用来写盘中摘要，不存回缓存；失败只记进 fails，不影响写摘要。
+    for key, fn in (("margin", lambda: F.update_margin(day, cal, fails)), ("etf", lambda: F.update_etf(day, cal, fails)),
+                    ("fx", lambda: F.update_fx(fails))):
+        try:
+            status[key] = fn()
+        except Exception as e:  # noqa: BLE001
+            fails.append(f"{key}：{F.clean(e, 80)}")
     if a.mode == "close":
-        status["margin"] = F.update_margin(day, cal, fails)
-        status["etf"] = F.update_etf(day, cal, fails)
-        status["fx"] = F.update_fx(fails)
         marker.write_text("close")
     status["us_level"] = F.us_level(fails)
     status["fails"] = fails
