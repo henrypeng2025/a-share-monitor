@@ -37,3 +37,36 @@ jobs:
           git add results/probe
           git commit -m "probe: 顶部第五次设计的慢指标数据测试 $(date -u +%FT%TZ)" || exit 0
           for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
+  test:
+    if: inputs.stage == 'test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run once only
+        run: if [ -f results/validation/top5.md ]; then echo "已经跑过一次，不再重跑"; exit 1; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - name: Slow indicators (any missing = the test does not run)
+        run: python history/download_slow.py --strict
+      - name: Restore raw data (private cache, read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: data/cache
+          key: ashare-raw-v1-none
+          restore-keys: ashare-raw-v1-
+          fail-on-cache-miss: true
+      - run: python validate/panel.py
+      - run: python validate/mainline.py
+      - run: python validate/states.py
+      - name: Fifth top design (pre-registered, run once)
+        run: python validate/top5.py
+      - run: python tools/privacy_check.py results/validation
+      - name: Commit results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/validation/top5.md results/validation/top5.json
+          git commit -m "validate: 顶部第五次设计的检验结果 $(date -u +%FT%TZ)" || exit 0
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
