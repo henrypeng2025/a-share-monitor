@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -36,13 +37,6 @@ def get_bond() -> pd.DataFrame:
     return pd.DataFrame({"date": pd.to_datetime(d["日期"]), "y10": pd.to_numeric(d[col], errors="coerce")}).dropna()
 
 
-def get_ebs() -> pd.DataFrame:
-    """乐咕乐股自己算的股债利差，只用来核对上面两样算出来的方向对不对。"""
-    import akshare as ak
-    d = retry(ak.stock_ebs_lg)
-    return pd.DataFrame({"date": pd.to_datetime(d["日期"]), "ebs": pd.to_numeric(d["股债利差"], errors="coerce")}).dropna()
-
-
 def get_sell() -> pd.DataFrame:
     """重要股东增减持：公告日、代码、方向、变动数量（万股）、占总股本比例（%）。"""
     import requests
@@ -64,11 +58,13 @@ def get_sell() -> pd.DataFrame:
     n = int(first["pages"])
     log(f"增减持共 {n} 页，列名：{sorted(first['data'][0].keys())}")
     rows = list(first["data"])
-    for i in range(2, n + 1):
-        rows += retry(lambda: page(i), tries=5)["data"]
-        time.sleep(0.15)
-        if i % 100 == 0:
-            log(f"增减持 {i}/{n}")
+    with ThreadPoolExecutor(3) as ex:                            # 一页约 7 秒，3 路并行，别给对方太大压力
+        for i, r in enumerate(ex.map(lambda k: retry(lambda: page(k), tries=5), range(2, n + 1)), 2):
+            rows += r["data"]
+            if i % 50 == 0:
+                log(f"增减持 {i}/{n}")
+    if len(rows) < 0.99 * int(first["count"]):
+        raise RuntimeError(f"增减持只取到 {len(rows)} 行，应有 {first['count']} 行")
     d = pd.DataFrame(rows)
     return d
 
@@ -84,9 +80,8 @@ def main() -> int:
     SLOW.mkdir(parents=True, exist_ok=True)
     L = ["# 慢指标数据测试（顶部第五次设计用）", "", f"时间（北京）：{bj_now():%Y-%m-%d %H:%M}。只看数据能不能取到、历史多长，不看指数涨跌。", ""]
     bad = 0
-    got = {}
     for name, fn, col in (("沪深 300 滚动市盈率（乐咕乐股）", get_pe, "date"), ("10 年期国债收益率（东方财富）", get_bond, "date"),
-                          ("股债利差（乐咕乐股，核对用）", get_ebs, "date"), ("重要股东增减持（东方财富）", get_sell, "NOTICE_DATE")):
+                          ("重要股东增减持（东方财富）", get_sell, "NOTICE_DATE")):
         t = time.time()
         try:
             d = fn()
@@ -95,7 +90,6 @@ def main() -> int:
                 if d[c].dtype == object:
                     d[c] = d[c].astype(str)
             d.to_parquet(SLOW / f"{key}.parquet", index=False)
-            got[key] = d
             L += cover(name, d, col)
             if key == "sell":
                 L += [f"- 列名：{', '.join(map(str, d.columns))}", "- 方向：" + "，".join(f"{k} {v:,}" for k, v in d["DIRECTION"].value_counts().items()), ""]
@@ -103,11 +97,6 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             bad += 1
             L += [f"### {name}", "", f"- ❌ 失败：{clean(e)}", ""]
-    if {"pe", "bond", "ebs"} <= set(got):
-        x = pd.merge_asof(got["pe"].sort_values("date"), got["bond"].sort_values("date"), on="date", tolerance=pd.Timedelta(days=10))
-        x["erp"] = 100 / x["pe"] - x["y10"]
-        x = x.merge(got["ebs"], on="date").dropna()
-        L += [f"- 自己算的（1÷市盈率 − 国债收益率）和乐咕乐股的股债利差：{len(x):,} 天，相关系数 {x['erp'].corr(x['ebs']):.3f}", ""]
     out = ROOT / "results" / "probe" / f"slow_{bj_now():%Y%m%d-%H%M}.md"
     out.write_text("\n".join(L) + "\n", encoding="utf-8")
     print("\n".join(L), flush=True)

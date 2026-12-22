@@ -41,7 +41,7 @@ PRE_REGISTERED = """## 规则、假设和及格线（跑之前写定，2026-12-2
 
 跑之前已经知道的：第二档“趋势转坏”历史上每次报出的日子和之后的涨跌（results/validation/top_tiers.md），以及主线过热之后
 20 天、60 天的整体涨跌。跑之前没看过的：这些日子的慢指标是高是低，各种卖法的结果。
-只看过慢指标的行数和日期范围（results/probe/slow_*.md）。
+只看过慢指标的行数和日期范围（results/probe/slow_*.md）；看过以后只改了一处：市盈率是月度的，补上月中怎么推算。
 
 ### 检验 A：给“趋势转坏”分轻重
 
@@ -50,6 +50,7 @@ PRE_REGISTERED = """## 规则、假设和及格线（跑之前写定，2026-12-2
 
 **慢指标**，三项都用报出日的前一个交易日为止已经公布的数，各自算在近 1250 个交易日（约 5 年，至少 500 天）里的分位，越高越危险：
 1. 股票比国债贵不贵：沪深 300 的盈利收益率（1 ÷ 滚动市盈率）减 10 年期国债收益率，方向反过来（越低越贵，分越高）；
+   免费来源的市盈率只有每月末的数，月中按沪深 300 的涨跌从上一个月末推算；
 2. 融资盘重不重：两市融资余额 ÷ 流通市值；
 3. 大股东减持多不多：近 20 个交易日公告过减持的公司家数 ÷ 当天有交易的公司家数。
 
@@ -92,11 +93,14 @@ def pct5(s: pd.Series) -> pd.Series:
     return s.rolling(W5, min_periods=MIN5).rank(pct=True)
 
 
-def slow_scores(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, pe: pd.DataFrame, bond: pd.DataFrame, sell: pd.DataFrame) -> pd.DataFrame:
+def slow_scores(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame, pe: pd.DataFrame, hs300: pd.Series, bond: pd.DataFrame, sell: pd.DataFrame) -> pd.DataFrame:
     days = idx.index
     f = lambda d, c: d.dropna().drop_duplicates("date", keep="last").set_index("date")[c].sort_index()
-    p = f(pe, "pe")                                              # 市盈率从 2005 年起，分位用它自己的全部历史算
-    cheap = pct5(100 / p - f(bond, "y10").reindex(p.index, method="ffill", limit=10)).reindex(days, method="ffill", limit=10)
+    # 市盈率只有每月末的数（2005 年起）：月中按沪深 300 的涨跌推算，只用上一个月末的市盈率，不用以后的数
+    pe_m = f(pe, "pe").reindex(hs300.index, method="ffill", limit=30)
+    px_m = hs300.reindex(f(pe, "pe").index, method="ffill").reindex(hs300.index, method="ffill", limit=30)
+    pe_d = (pe_m * hs300 / px_m).dropna()
+    cheap = pct5(100 / pe_d - f(bond, "y10").reindex(pe_d.index, method="ffill", limit=10)).reindex(days, method="ffill", limit=10)
     lev = mg["bal"].reindex(days, method="ffill", limit=5) / m["float_mv"].reindex(days)
     s = sell.copy()
     s["d"] = pd.to_datetime(s["NOTICE_DATE"], errors="coerce").dt.normalize()
@@ -323,7 +327,7 @@ def main():
     slow = {k: pd.read_parquet(SLOW / f"{k}.parquet") for k in ("pe", "bond", "sell")}
     for k in ("pe", "bond"):
         slow[k]["date"] = pd.to_datetime(slow[k]["date"])
-    sc = slow_scores(idx, mm, read_margin(), slow["pe"], slow["bond"], slow["sell"])
+    sc = slow_scores(idx, mm, read_margin(), slow["pe"], read_index("000300"), slow["bond"], slow["sell"])
     A = test_a(idx, sig, sc, decl)
 
     ml = TT.mainline_heat()
