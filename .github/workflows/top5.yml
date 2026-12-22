@@ -1,0 +1,39 @@
+name: top5
+# 顶部第五次设计（用户 2026-12-22 同意测）：只做检验，不碰每天的管线和报告。
+#   probe  只看慢指标数据能不能取到、历史多长（不看指数涨跌）
+#   test   规则和及格线写死以后跑一次检验
+# 每天管线的历史数据只读（restore），不写回缓存；慢指标原始数据只在这次运行里用，不进仓库、不进缓存。
+# 只能在 Actions 页面手动运行。
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "probe（只测数据）/ test（正式检验，只跑一次）"
+        required: true
+        default: probe
+        type: choice
+        options: [probe, test]
+permissions:
+  contents: write
+concurrency:
+  group: top5
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: inputs.stage == 'probe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: python history/download_slow.py
+      - run: python tools/privacy_check.py results/probe
+      - name: Commit coverage
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/probe
+          git commit -m "probe: 顶部第五次设计的慢指标数据测试 $(date -u +%FT%TZ)" || exit 0
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
