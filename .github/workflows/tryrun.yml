@@ -21,11 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -r requirements.txt
-<<<<<<< HEAD
-      - run: for t in tests/test_*.py; do python "$t"; done
-=======
       - run: for t in tests/test_*.py; do [ "$t" = tests/test_pdf_fonts.py ] && continue; python "$t"; done    # 字体那项要 reportlab，只在报告环境里测
->>>>>>> tryrun-1226
       - name: Restore raw data (private cache)
         uses: actions/cache/restore@v4
         with:
@@ -50,8 +46,6 @@ jobs:
       - name: Close digest
         env: {DAY: "${{ inputs.date }}"}
         run: python daily/update.py --mode close --date "$DAY"
-<<<<<<< HEAD
-=======
       - name: Market heat on the latest day, with and without that day's margin data
         run: |
           python - <<'PY'
@@ -71,7 +65,6 @@ jobs:
           t = pd.DataFrame(rows, columns=["日期", "补齐后", "旧写法", "新写法", "五年补齐后", "五年旧", "五年新"]); print(t.to_string(index=False))
           print("平均误差：近一年 旧 %.3f 新 %.3f；近五年 旧 %.3f 新 %.3f" % tuple((t[a] - t[b]).abs().mean() for a, b in (("旧写法", "补齐后"), ("新写法", "补齐后"), ("五年旧", "五年补齐后"), ("五年新", "五年补齐后"))))
           PY
->>>>>>> tryrun-1226
       - name: Diff against the committed digest
         env: {DAY: "${{ inputs.date }}"}
         run: |
