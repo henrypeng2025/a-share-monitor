@@ -110,7 +110,7 @@ def main():
          "只换数据，规则和及格线都不改。原始数据不进仓库。", "", "## 补了多少", "",
          f"- 2010-03-31 至 {fill['through']} 共 {fill['calendar_days']:,} 个交易日，深市缺 {fill['missing_sz']} 天，从深交所官网补上 {fill['filled_sz']} 天，没取到 {len(fill['failed_sz'])} 天{'：' + '、'.join(fill['failed_sz']) if fill['failed_sz'] else ''}；沪市缺 {len(fill['missing_sh'])} 天。",
          f"- 缺的日子：{'；'.join(fill['missing_sz_runs'])}",
-         f"- 口径核对：抽 {fill['unit_check_days']} 天金十已有的日子，深交所的数全部一致。补完以后 2012 年以来单日变化最大 {fill['max_daily_change_since_2012']:.1%}。", "",
+         f"- 口径核对：抽 {fill['unit_check_days']} 天金十已有的日子，深交所的数全部一致。另外核对了 {fill['odd_checked']} 天前后跳变大的，改正 {len(fill['corrected_sz'])} 天{'：' + '、'.join(x['date'] + '（原来的数是官网的 ' + format(x['ratio_old_to_official'], '.0%') + '）' for x in fill['corrected_sz']) if fill['corrected_sz'] else ''}。补完以后 2012 年以来单日变化最大 {fill['max_daily_change_since_2012']:.1%}。", "",
          "## 市场底", "", "| 样本 | 补之前 | 补之后 |", "|---|---|---|"]
     for k in ("2010–2015", "2016 至今"):
         f = lambda t: f"{t['n']} 段，{t['wins']} 段上涨（{pc(t['hit'])}），平时 {pc(t['base'])}，p = {t['p']:.3f}，{'过关' if t['pass'] else '不过关'}"

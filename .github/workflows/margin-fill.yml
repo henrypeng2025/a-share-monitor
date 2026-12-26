@@ -39,6 +39,18 @@ jobs:
           key: ashare-raw-v1-none
           restore-keys: ashare-raw-v1-
           fail-on-cache-miss: true
+      - name: Try the fixed daily fetch on a copy
+        if: env.STAGE == 'check'
+        run: |
+          mkdir -p /tmp/bak && cp data/cache/misc_margin_*.parquet /tmp/bak/
+          python - <<'PY'
+          import sys; sys.path.insert(0, "daily")
+          import pandas as pd, fetch as F
+          b = set(F._read("margin_sz_szse")["日期"]); fails = []
+          print("采集返回：", F.update_margin(pd.Timestamp("2026-12-25"), F.trade_calendar(), fails))
+          print("修好的采集新取到的深市日期：", sorted(set(F._read("margin_sz_szse")["日期"]) - b), "；报出的失败：", fails)
+          PY
+          cp /tmp/bak/misc_margin_*.parquet data/cache/
       - name: Before
         if: env.STAGE == 'check'
         run: |

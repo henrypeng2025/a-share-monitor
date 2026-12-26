@@ -1,7 +1,7 @@
 """补齐两融历史里深市（和沪市）缺的交易日（用户 2026-12-22 同意，2026-12-26 做）。
 
 历史来自金十，深市比沪市少约 200 天。这里按中证全指的交易日逐天对，缺的从深交所官网逐日取，沪市缺的从上交所取。
-只补缺的，不改已有的；取不到的列出来，不推算、不编。写进 misc_margin_sz_szse.parquet（和每天管线用的是同一个文件、同一种格式）。
+缺的补上；金十里前后跳变超过 4% 的日子也按深交所官网核对，对不上的以官网为准。取不到的列出来，不推算、不编。写进 misc_margin_sz_szse.parquet（和每天管线用的是同一个文件、同一种格式）。
 检查：抽几天金十已有的日子，看深交所的数对不对得上；补完以后看每天的变化有没有跳。
 输出 data/slow/margin_fill.json（只在这次运行里用）。
 """
@@ -20,7 +20,6 @@ for p in ("history", "validate", "daily"):
     sys.path.insert(0, str(ROOT / p))
 import fetch as F  # noqa: E402
 from common import UA, log, retry  # noqa: E402
-from states import CACHE, read_index  # noqa: E402
 
 URL = "https://www.szse.cn/api/report/ShowReport/data"
 COLS = ["融资买入额", "融资余额", "融券卖出量", "融券余量", "融券余额", "融资融券余额"]
@@ -72,11 +71,11 @@ def runs(days: list[pd.Timestamp], cal: pd.DatetimeIndex) -> list[str]:
 
 
 def main() -> int:
-    idx = read_index("000985")
     sh = days_of("margin_sh_jin10", "日期").union(days_of("margin_sh_sse", "信用交易日期"))
     sz = days_of("margin_sz_jin10", "日期").union(days_of("margin_sz_szse", "日期"))
     lo, hi = pd.Timestamp("2010-03-31"), min(sh.max(), sz.max())
-    cal = idx.index[(idx.index >= lo) & (idx.index <= hi)]
+    cal = pd.DatetimeIndex(F.trade_calendar())                    # 指数数据里混进了几个周末，以交易日历为准
+    cal = cal[(cal >= lo) & (cal <= hi)]
     miss_sz, miss_sh = sorted(set(cal) - set(sz)), sorted(set(cal) - set(sh))
     log(f"交易日 {len(cal)}；深市缺 {len(miss_sz)}，沪市缺 {len(miss_sh)}")
 
@@ -97,7 +96,19 @@ def main() -> int:
     if len(got) < 8 or not same:
         raise SystemExit(f"深交所和金十对不上，停止：{check}")
 
+    # 金十里跳得不正常的日子（2012 年以来，和前后各一个交易日比都差 4% 以上），用官网的数核对
+    r = jz[jz.index >= "2012-01-01"]
+    odd = r.index[((r / r.shift(1) - 1).abs() > 0.04) | ((r / r.shift(-1) - 1).abs() > 0.04)]
+    fixed = []
     rows, failed = [], []
+    for d in odd:
+        v = szse(d)
+        if v and abs(float(v["融资余额"]) * 1e8 / jz[d] - 1) > 0.001:
+            fixed.append({"date": f"{d:%Y-%m-%d}", "ratio_old_to_official": round(float(jz[d] / (float(v["融资余额"]) * 1e8)), 3)})
+            rows.append({"日期": f"{d:%Y%m%d}", **v})
+        time.sleep(0.5)
+    n_fixed = len(rows)
+    log(f"跳变核对 {len(odd)} 天，改正 {n_fixed} 天：{fixed}")
     for i, d in enumerate(miss_sz, 1):
         try:
             v = szse(d)
@@ -130,10 +141,10 @@ def main() -> int:
     late = chg[chg.index >= "2012-01-01"]                       # 2010–2011 刚开始，余额很小，每天变化本来就大
     jumps = {f"{d:%Y-%m-%d}": round(float(v), 3) for d, v in late[late > 0.06].items()}
     rep = {"calendar_days": len(cal), "through": f"{hi:%Y-%m-%d}", "missing_sz": len(miss_sz), "missing_sz_runs": runs(miss_sz, cal),
-           "filled_sz": len(rows), "failed_sz": [f"{d:%Y-%m-%d}" for d in failed], "missing_sh": [f"{d:%Y-%m-%d}" for d in miss_sh], "filled_sh": sh_added,
+           "filled_sz": len(rows) - n_fixed, "odd_checked": len(odd), "corrected_sz": fixed, "failed_sz": [f"{d:%Y-%m-%d}" for d in failed], "missing_sh": [f"{d:%Y-%m-%d}" for d in miss_sh], "filled_sh": sh_added,
            "unit_check_days": len(got), "unit_check_ok": same, "days_without_balance_after": int(mg.isna().sum()),
            "max_daily_change_since_2012": round(float(late.max()), 4), "jumps_over_6pct": jumps,
-           "filled_by_year": {str(y): int(n) for y, n in pd.Series([int(r["日期"][:4]) for r in rows]).value_counts().sort_index().items()} if rows else {}}
+           "filled_by_year": {str(y): int(n) for y, n in pd.Series([int(r["日期"][:4]) for r in rows[n_fixed:]]).value_counts().sort_index().items()} if len(rows) > n_fixed else {}}
     (ROOT / "data" / "slow").mkdir(parents=True, exist_ok=True)
     (ROOT / "data" / "slow" / "margin_fill.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(rep, ensure_ascii=False, indent=1), flush=True)

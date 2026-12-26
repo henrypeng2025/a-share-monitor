@@ -255,23 +255,30 @@ def update_margin(day: pd.Timestamp, cal: list[pd.Timestamp], fails: list[str]) 
         info["sh_rows"] = _append("margin_sh_sse", x, ["信用交易日期"], "信用交易日期")
     except Exception as e:  # noqa: BLE001
         fails.append(f"上交所两融：{clean(e, 80)}")
-    old = _read("margin_sz_szse")
-    if len(old):
-        last_sz = pd.to_datetime(old["日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce").max()
-    else:
-        j = _read("margin_sz_jin10")
-        last_sz = pd.to_datetime(j["日期"], errors="coerce").max() if len(j) else day - pd.Timedelta(days=30)
-    days = [d for d in cal if last_sz < d <= day] if cal else []
-    rows = []
-    for d in days[-15:]:
+    # 深交所：每次运行第一次连它时常被对方断开（2026-12-26 查明）。原来不重试、不报错，第二天又只从最新日期往后取，
+    # 漏掉的那天就一直缺着，结果隔一天缺一天。现在每天重试，并且回头补近 15 个交易日里缺的。
+    old, j10 = _read("margin_sz_szse"), _read("margin_sz_jin10")
+    have: set = set()
+    for x in (old, j10):
+        if len(x):
+            ok = pd.to_numeric(x["融资余额"], errors="coerce").notna()
+            have |= set(pd.to_datetime(x.loc[ok, "日期"].astype(str).str.slice(0, 10), format="mixed", errors="coerce").dropna().dt.normalize())
+    rows, miss = [], []
+    for d in [d for d in cal if d <= day][-15:]:
+        if d in have:
+            continue
         try:
-            x = ak.stock_margin_szse(date=d.strftime("%Y%m%d"))
-            if x is not None and len(x):
-                x.insert(0, "日期", d.strftime("%Y%m%d"))
-                rows.append(x)
+            x = retry(lambda: ak.stock_margin_szse(date=d.strftime("%Y%m%d")), tries=3 if d < day else 1, wait=2.0)
         except Exception:  # noqa: BLE001
-            pass
+            x = None
+        if x is not None and len(x) and pd.to_numeric(x["融资余额"], errors="coerce").notna().all():
+            x.insert(0, "日期", d.strftime("%Y%m%d"))
+            rows.append(x)
+        elif d < day:                                # 当天的第二天才公布，取不到是正常的
+            miss.append(f"{d:%m-%d}")
         time.sleep(0.4)
+    if miss:
+        fails.append(f"深交所两融没取到：{'、'.join(miss)}")
     info["sz_rows"] = _append("margin_sz_szse", pd.concat(rows, ignore_index=True) if rows else None, ["日期"], "日期")
     return info
 
