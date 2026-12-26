@@ -66,7 +66,7 @@ for s, nm in [("sh563300", "华泰柏瑞"), ("sz159531", "南方"), ("sz159532",
 
 def cal():
     import akshare as ak
-    x = ak.tool_trade_date_hist_sina()
+    x = ak.calendar_trade_date_hist_sina()
     d = sorted(str(v)[:10] for v in x.iloc[:, 0])
     return f"到 {d[-1]}；2027 年 {sum(v >= '2027' for v in d)} 天；最后 5 天 {d[-5:]}"
 

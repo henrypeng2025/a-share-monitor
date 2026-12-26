@@ -10,6 +10,8 @@
   降低风险方向的变化另加【解除】标签。
 
 政策事件（+2、−2、降温类）由报告当次录入，这个脚本看不到，由报告按指令自己补进框里。
+市场底确认后，阶段保留 20 个交易日（2026-12-26 用户选 A，见 tools/bottom_view.py），期间当天条件够不够不算阶段变化；
+确认日本身被复核撤销才算【重大】，确认日之后某一天的条件被改算只算【关注】。
 只看变化：已经持续的状态（冲击评估期、趋势转坏生效中、下跌对照）列在"持续中"。
 判定都沿用数据管线的现有规则，这里不新定任何数字。
 
@@ -24,12 +26,16 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 DAILY = ROOT / "results" / "daily"
-STAGES = ["未见底", "恐慌已现", "政策底已现", "市场底确认"]
+sys.path.insert(0, str(ROOT / "tools"))
+import bottom_view as BV  # noqa: E402
+
+STAGES = BV.STAGES
 RISK = {"正常": 0, "警惕": 1, "踩踏": 2}
 LV = {"L1": 1, "L2": 2, "L3": 3, "L4": 4, "L5": 5}
 
@@ -77,22 +83,26 @@ def events(cur: dict, prev: dict, provisional: bool) -> list[dict]:
                        "冲击后 10 个交易日内每份报告都会跟踪"))
     # 市场底
     mb0, mb1 = g(prev, "bottom", "market_bottom_last"), g(cur, "bottom", "market_bottom_last")
+    cds = BV.confirm_days(cur, [prev])
     if mb1 == date and mb0 != date:
-        ev.append(item("重大", "市场底确认" + tmp, f"北京 {date}，底部阶段 {g(prev, 'bottom', 'stage')} → {g(cur, 'bottom', 'stage')}",
+        ev.append(item("重大", "市场底确认" + tmp, f"北京 {date}，" + (f"近 {BV.HOLD} 个交易日里第 {len(cds)} 次（{'、'.join(d[5:] for d in cds)}）" if len(cds) > 1 else
+                                            f"底部阶段 {BV.short(prev)} → {BV.CONFIRMED}"),
                        "确认市场底的三项里至少两项成立（见摘要“底部”一节）", g(cur, "bottom", "record", default="历史战绩见摘要"),
                        "两融、上交所 ETF 份额第二天才公布，下一份盘后报告会用新数复核"))
     rv = g(cur, "bottom", "review_prev") or {}
     if rv and rv.get("stage_then") and rv.get("stage_now") and rv["stage_then"] != rv["stage_now"]:
-        revoked = rv["stage_then"] == "市场底确认"
-        ev.append(item("重大" if revoked else "关注", f"次日复核：{rv.get('prev_date')} 的底部阶段由 {rv['stage_then']} 改为 {rv['stage_now']}",
+        revoked = rv["stage_then"] == BV.CONFIRMED and mb0 == rv.get("prev_date") and mb1 != mb0      # 确认日本身被撤销
+        ev.append(item("重大" if revoked else "关注", f"次日复核：{rv.get('prev_date')} 按当天条件的底部阶段由 {rv['stage_then']} 改为 {rv['stage_now']}"
+                       + ("，那天的市场底确认撤销" if revoked else ""),
                        f"用新公布的两融（{rv.get('margin_now')}）、上交所 ETF 份额（{rv.get('etf_now')}）重算",
                        f"{rv.get('prev_date')} 的底部阶段 {rv['stage_then']} → {rv['stage_now']}",
-                       "复核以新公布的数为准", "看报告“底部”一节"))
+                       "复核以新公布的数为准" + (f"；{'、'.join(d[5:] for d in cds)} 的市场底确认不受影响" if cds and not revoked else ""), "看报告“底部”一节"))
     # 底部阶段变化（不是当天新确认的市场底）
-    s0, s1 = g(prev, "bottom", "stage"), g(cur, "bottom", "stage")
+    s0, s1 = BV.short(prev), BV.short(cur, [prev])
     if s0 in STAGES and s1 in STAGES and s0 != s1 and not (mb1 == date and mb0 != date):
         fwd = STAGES.index(s1) > STAGES.index(s0)
-        ev.append(item("关注", f"底部阶段{'往前走' if fwd else '倒退'}：{s0} → {s1}" + tmp, f"北京 {date}",
+        ev.append(item("关注", f"底部阶段{'往前走' if fwd else '倒退'}：{s0} → {s1}" + tmp,
+                       f"北京 {date}" + (f"，近 {BV.HOLD} 个交易日没有新的市场底确认" if s0 == BV.CONFIRMED else ""),
                        f"底部阶段 {s0} → {s1}", "阶段顺序：未见底 → 恐慌已现 → 政策底已现 → 市场底确认",
                        "看报告“底部”一节里各项还差多少"))
     # 顶部提示第二档

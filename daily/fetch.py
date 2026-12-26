@@ -39,10 +39,24 @@ def _f(x):
 # ---------------------------------------------------------------- 交易日
 
 
+# 2027 年工作日里休市的日子（沪深北交易所 2026-12-23 公布）。新浪的日历还没更新到 2027 年时用它补上，更新了就以新浪为准。
+CLOSED_2027 = ["2027-01-01", "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12", "2027-04-05",
+               "2027-05-03", "2027-05-04", "2027-05-05", "2027-06-09", "2027-09-15",
+               "2027-10-01", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07"]
+
+
+def extend_calendar(cal: list[pd.Timestamp]) -> list[pd.Timestamp]:
+    end = pd.Timestamp("2027-12-31")
+    if not cal or cal[-1] < pd.Timestamp("2026-12-31") or cal[-1] >= end - pd.Timedelta(days=5):
+        return cal
+    closed = set(pd.to_datetime(CLOSED_2027))
+    return cal + [d for d in pd.bdate_range(cal[-1] + pd.Timedelta(days=1), end) if d not in closed]
+
+
 def trade_calendar() -> list[pd.Timestamp]:
     import akshare as ak
     cal = retry(ak.calendar_trade_date_hist_sina)
-    return sorted(pd.to_datetime(cal["trade_date"]).dt.normalize().tolist())
+    return extend_calendar(sorted(pd.to_datetime(cal["trade_date"]).dt.normalize().tolist()))
 
 
 def is_trading_day(day: pd.Timestamp, cal: list[pd.Timestamp] | None) -> bool | None:
@@ -184,18 +198,50 @@ def _append(name: str, new: pd.DataFrame, keys: list[str], date_col: str | None 
     return int(len(new))
 
 
-INDEX_EM = {"932000": "2.932000"}   # 腾讯、新浪都没有中证 2000（2026-12-12 测过），用东方财富 push2 实时
+INDEX_EM = {"932000": "2.932000"}   # 腾讯、新浪都没有中证 2000（2026-12-12 测过）；取法见 index_today
 
 
-def em_quote(secid: str) -> dict | None:
-    """东方财富 push2 单只实时报价（只请求一次，避免被限流）。f43 现价×100，f60 昨收×100，f48 成交额（元），f86 行情时间戳。"""
-    url = f"https://push2.eastmoney.com/api/qt/stock/get?secid={secid}&fields=f43,f48,f57,f58,f60,f86"
+def em_quote(secid: str, host: str = "push2") -> dict | None:
+    """东方财富单只实时报价（只请求一次，避免被限流）。f43 现价×100，f60 昨收×100，f48 成交额（元），f86 行情时间戳。
+    host：push2 是实时，push2delay 是它的延时行情（收盘后两边一样）。"""
+    url = f"https://{host}.eastmoney.com/api/qt/stock/get?secid={secid}&fields=f43,f48,f57,f58,f60,f86"
     d = requests.get(url, headers=UA, timeout=15).json().get("data") or {}
     if not d or not d.get("f43") or d.get("f43") == "-":
         return None
     ts = pd.Timestamp(dt.datetime.fromtimestamp(int(d["f86"]), ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)) if d.get("f86") else None
     return {"price": float(d["f43"]) / 100, "prev": float(d["f60"]) / 100 if d.get("f60") else None,
             "amount": float(d["f48"]) if d.get("f48") not in (None, "-") else None, "ts": ts}
+
+
+def cs_quote(code: str) -> dict | None:
+    """中证指数官网的当日分时，只取最新一笔。历史日线那个接口要第二天才有当天的数，这个当天就有（2026-12-26 测过）。"""
+    url = f"https://www.csindex.com.cn/csindex-home/perf/index-perf-oneday?indexCode={code}"
+    r = requests.get(url, headers={**UA, "Referer": "https://www.csindex.com.cn/"}, timeout=15)
+    h = ((r.json().get("data") or {}).get("intraDayHeader")) or {}
+    if not h.get("current") or not h.get("tradeDate") or str(h.get("indexCode")) != code:
+        return None
+    return {"price": float(h["current"]), "prev": float(h["closePre"]) if h.get("closePre") else None, "amount": None,
+            "ts": pd.Timestamp(f"{h['tradeDate']} {h.get('tradeTime') or '00:00:00'}")}
+
+
+def index_today(code: str, secid: str, day: pd.Timestamp, pause: float = 3.0) -> tuple[dict | None, str]:
+    """当天行情，三个来源轮流试两遍：东方财富实时 → 东方财富延时 → 中证官网分时。
+    东方财富实时上线后的 10 次盘后有 3 次返回空（12-14、12-17、12-25），所以 2026-12-26 加了后两个。
+    返回 (行情, 来源名)；都取不到返回 (None, 各来源的原因)。"""
+    why: dict[str, str] = {}
+    for i in range(2):
+        for name, fn in (("em_quote", lambda: em_quote(secid)), ("em_delay", lambda: em_quote(secid, "push2delay")),
+                         ("csindex_quote", lambda: cs_quote(code))):
+            try:
+                r = fn()
+                if r and r["ts"] is not None and r["ts"].normalize() == day and r["price"] > 0:
+                    return r, name
+                why[name] = f"没有当天的行情（{r['ts'] if r else '空'}）"
+            except Exception as e:  # noqa: BLE001
+                why[name] = clean(e, 60)
+        if i == 0:
+            time.sleep(pause)
+    return None, "；".join(f"{k} {v}" for k, v in why.items())
 
 
 def update_index(day: pd.Timestamp, fails: list[str]) -> dict:
@@ -229,16 +275,14 @@ def update_index(day: pd.Timestamp, fails: list[str]) -> dict:
     for c, secid in INDEX_EM.items():
         if got.get(c, "") >= f"{day:%Y-%m-%d}":
             continue
-        try:
-            r = retry(lambda: em_quote(secid))
-            if r and r["ts"] is not None and r["ts"].normalize() == day:
-                frames.append(pd.DataFrame([{"index": c, "日期": f"{day:%Y-%m-%d}", "收盘": r["price"],
-                                             "成交金额": (r["amount"] or 0) / 1e8, "src": "em_quote"}]))
-                got[c] = f"{day:%Y-%m-%d}"
-            else:
-                fails.append(f"东方财富 {c}：没有当天的行情（{r['ts'] if r else '空'}）")
-        except Exception as e:  # noqa: BLE001
-            fails.append(f"东方财富 {c}：{clean(e, 80)}")
+        r, src = index_today(c, secid, day)
+        if r:
+            frames.append(pd.DataFrame([{"index": c, "日期": f"{day:%Y-%m-%d}", "收盘": r["price"],
+                                         "成交金额": r["amount"] / 1e8 if r["amount"] else None, "src": src}]))
+            got[c] = f"{day:%Y-%m-%d}"
+            log(f"指数 {c}：{r['price']}（{src}，{r['ts']}）")
+        else:
+            fails.append(f"中证 2000 当天行情三个来源都没取到：{src}")
     n = _append("index_csindex", pd.concat(frames, ignore_index=True) if frames else None, ["index", "日期"], "日期")
     return {"rows": n, "latest": got}
 

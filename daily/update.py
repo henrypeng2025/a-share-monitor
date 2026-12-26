@@ -90,6 +90,12 @@ def main():
             F.sw_l2_names(fails)
         except Exception as e:  # noqa: BLE001
             fails.append(f"申万二级名称：{F.clean(e, 80)}")
+        done = sorted(p.name[:10] for p in OUT.glob("????-??-??_close.json") if p.name[:10] <= f"{day:%Y-%m-%d}")
+        if done:       # 周末再取一次指数：盘后没取到的那几个，中证官网这时已经有了（2026-12-26 起）
+            try:
+                status["index"] = F.update_index(pd.Timestamp(done[-1]), fails)
+            except Exception as e:  # noqa: BLE001
+                fails.append(f"周末补指数：{F.clean(e, 80)}")
         marker.write_text("weekly")
         status["fails"] = fails
         run("daily/digest.py", "--mode", "weekly", "--date", f"{day:%Y-%m-%d}", "--status", json.dumps(status, ensure_ascii=False))

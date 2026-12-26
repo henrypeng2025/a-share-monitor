@@ -16,6 +16,8 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "validate"))
+sys.path.insert(0, str(ROOT / "tools"))
+import bottom_view as BV  # noqa: E402
 from states import CACHE, etf_groups, policy_events, read_index, read_margin  # noqa: E402
 from top_tiers import W1, market_heat, pct_rank  # noqa: E402
 import shock_depth as SD  # noqa: E402
@@ -364,7 +366,7 @@ def review_prev(rep: dict, st: pd.DataFrame, day: pd.Timestamp) -> dict | None:
     now_sup = {"large": bool(upto["prop_large"].tail(5).fillna(False).any()),
                "small": bool(upto["prop_small"].tail(5).fillna(False).any())}
     then_sup = {"large": bool(q["funds"].get("support_large_recent")), "small": bool(q["funds"].get("support_small_recent"))}
-    return {"prev_date": q["data_through"], "stage_then": q["bottom"]["stage"], "stage_now": str(st.loc[pd_, "bottom_stage"]),
+    return {"prev_date": q["data_through"], "stage_then": q["bottom"].get("stage_today") or q["bottom"]["stage"], "stage_now": str(st.loc[pd_, "bottom_stage"]),
             "margin_then": qd.get("margin"), "margin_now": rep["data"].get("margin"),
             "etf_then": qd.get("etf_sse"), "etf_now": rep["data"].get("etf_sse"),
             "support_then": then_sup, "support_now": now_sup}
@@ -388,7 +390,7 @@ def vs_prev(rep: dict, day: pd.Timestamp) -> dict | None:
             "broken_rate": dlt(sa["broken_rate"], sb["broken_rate"]), "max_streak": dlt(sa["max_streak"], sb["max_streak"]),
             "amount_yi": None if rep["mode"] == "intraday" else dlt(a["amount_yi"], b["amount_yi"]), "market_heat": dlt(rep["top"]["market_heat"], q["top"]["market_heat"]),
             "mainlines_new": sorted(ma - mb), "mainlines_gone": sorted(mb - ma),
-            "bottom_stage": [q["bottom"]["stage"], rep["bottom"]["stage"]],
+            "bottom_stage": [BV.short(q), rep["bottom"]["stage"]],
             "trend_break": [q["top"]["tier2_trend_break"]["active"], rep["top"]["tier2_trend_break"]["active"]]}
 
 
@@ -503,6 +505,10 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     mbs = st["market_bottom"].fillna(False)
     first_mb = mbs & ~mbs.shift(1, fill_value=False)
     last_mb = first_mb[first_mb].index.max() if first_mb.any() else None
+    recent = first_mb.tail(BV.HOLD)                 # 近 20 个交易日的确认日（2026-12-26 用户选 A，写法见 tools/bottom_view.py）
+    confirm_days = [f"{x:%Y-%m-%d}" for x in recent[recent].index]
+    stage_today = str(st["bottom_stage"].iloc[-1])
+    stage = BV.CONFIRMED if confirm_days else stage_today
     # 市场底确认 C 的三项（判定规则第 5 节），今天各自成立没有
     ma60 = idx.rolling(60).mean()
     amt = mm["amount"]
@@ -532,7 +538,12 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     if len(ev):
         e = ev[(ev["date"] > d - pd.Timedelta(days=90)) & (ev["date"] <= d)].sort_values("date")
         recent_ev = [{"date": f"{r.date:%Y-%m-%d}", "event": str(r.event), "score": int(r.score)} for r in e.itertuples()]
-    rep["bottom"] = {"stage": str(st["bottom_stage"].iloc[-1]), "drawdown_52w": f(st["drawdown"].iloc[-1]),
+    since = None
+    if confirm_days:
+        k = idx.index.get_loc(last_mb)
+        since = {"date": confirm_days[-1], "days": n - 1 - k, "ret": f(idx.iloc[-1] / idx.iloc[k] - 1)}
+    rep["bottom"] = {"stage": stage, "stage_text": BV.text(stage, confirm_days), "stage_today": stage_today,
+                     "confirm_days": confirm_days, "since_confirm": since, "drawdown_52w": f(st["drawdown"].iloc[-1]),
                      "gaps": gaps, "policy_events_90d": recent_ev,
                      "confirm_items": confirm_items, "index_vs_ma60": f(idx.iloc[-1] / ma60.iloc[-1] - 1),
                      "above20_min20": f(a20.tail(20).min()),
@@ -546,6 +557,8 @@ def build(day: pd.Timestamp, mode: str, status: dict) -> dict:
     hm = market_heat(idx, mm, mg)
     t2 = tier2_state(idx, mm, st["market_bottom"].fillna(False))
     t2_hist = t2.pop("_hist")
+    if since and t2.get("active") and (t2.get("last_signal") or "") > since["date"]:
+        since["trend_break_after"] = t2["last_signal"]      # 确认之后又报出趋势转坏，和阶段写在一起
     cur = mainline_now(d)
     l2n, sn = names_l2(), stock_names()
     mains = cur[cur["is_main"].fillna(False).astype(bool)]
@@ -644,6 +657,22 @@ def fmt_risk(k: str, v) -> str:
     return pct(v, 1, True)
 
 
+def stage_lines(b: dict) -> list[str]:
+    """底部阶段：确认之后保留 20 个交易日，今天的条件另写（2026-12-26 用户选 A）。"""
+    k = sum(bool(v) for v in (b.get("confirm_items") or {}).values())
+    if b["stage_today"] == BV.CONFIRMED:
+        today = f"今天三项条件成立 {k} 项，够确认条件" + ("，今天是新的确认日" if (b.get("since_confirm") or {}).get("days") == 0 else "")
+    else:
+        today = f"今天三项条件成立 {k} 项" + ("（要两项），今天的条件不够" if k < 2 else "，但近 60 个交易日没有出现过恐慌，不算确认")
+    L = [f"- 阶段：**{b['stage_text']}**；{today}"]
+    s = b.get("since_confirm")
+    if s and s["days"]:
+        L.append(f"- {s['date'][5:]} 确认之后 {s['days']} 个交易日，中证全指 {pct(s['ret'], 1, True)}"
+                 + (f"；**确认之后，{s['trend_break_after'][5:]} 又报出趋势转坏**，两个信号方向相反" if s.get("trend_break_after") else ""))
+    L.append(f"- 阶段顺序：未见底 → 恐慌已现 → 政策底已现 → 市场底确认。市场底确认后，阶段保留 {BV.HOLD} 个交易日，每天的条件另写；历史战绩从确认日算起")
+    return L
+
+
 def gap_lines(b: dict) -> list[str]:
     """底部：离各个条件还差多少。"""
     g = b.get("gaps") or {}
@@ -656,12 +685,16 @@ def gap_lines(b: dict) -> list[str]:
         L.append(f"- 最近一次恐慌条件成立：{g['panic_last']}；确认市场底要在这之后 60 个交易日内，" +
                  (f"窗口还剩 {g['panic_window_left']} 个交易日" if g.get("panic_window_left") else "窗口已过，要等下一次恐慌"))
     a, r = g.get("index_to_ma60"), g.get("amount_5_over_20")
-    L.append(f"- 第一项还差：中证全指{'已在 60 日线上方' if a is not None and a <= 0 else f'还要涨 {pct(a, 1)} 才回到 60 日线'}；"
-             f"5 日均成交额是 20 日均的 {num(r)} 倍（要 1.2 倍以上）")
-    L.append(f"- 第二项还差：站上 20 日线的个股现在 {pct(g.get('above20_now'), 0)}（要升到 60% 以上），"
-             f"近 20 个交易日最低 {pct(g.get('above20_min20'), 0)}（要先低于 15%）")
+    now, low = g.get("above20_now"), g.get("above20_min20")
+    ok = (list((b.get("confirm_items") or {}).values()) + [None] * 3)[:3]
+    head = lambda i, name: f"- {name}{'已成立' if ok[i] else '还差'}："
+    L.append(head(0, "第一项") + f"中证全指{'已在 60 日线上方' if a is not None and a < 0 else f'还要涨 {pct(a, 1)} 才回到 60 日线'}；"
+             f"5 日均成交额是 20 日均的 {num(r)} 倍（{'已超过 1.2 倍' if r is not None and r > 1.2 else '要 1.2 倍以上'}）")
+    L.append(head(1, "第二项") + f"站上 20 日线的个股现在 {pct(now, 1)}（{'已超过 60%' if now is not None and now > 0.60 else '要升到 60% 以上'}），"
+             f"近 20 个交易日最低 {pct(low, 1)}（{'已低于 15%' if low is not None and low < 0.15 else '最低要低于 15%'}）")
     if g.get("margin_chg10") is not None:
-        L.append(f"- 第三项：融资余额近 10 个交易日 {pct(g['margin_chg10'], 1, True)}，此前 20 个交易日 {pct(g.get('margin_chg_prior20'), 1, True)}")
+        c10, p20 = g["margin_chg10"], g.get("margin_chg_prior20")
+        L.append(head(2, "第三项") + f"融资余额近 10 个交易日 {pct(c10, 2, True)}（要增加），此前 20 个交易日 {pct(p20, 2, True)}（要减少）")
     if g.get("policy_stage_left"):
         L.append(f"- 政策底阶段还剩 {g['policy_stage_left']} 个交易日（政策底后 60 个交易日内）；中证全指比政策底前的低点 {pct(g.get('vs_policy_pre_low'), 1, True)}")
     if b.get("policy_events_90d"):
@@ -756,8 +789,8 @@ def review_lines(rv: dict | None) -> list[str]:
     head = (f"- 次日复核：{rv['prev_date']} 的判断当时用的两融到 {rv['margin_then'] or '—'}、上交所 ETF 份额到 {rv['etf_then'] or '—'}；"
             f"用现在的数（两融到 {rv['margin_now'] or '—'}、ETF 到 {rv['etf_now'] or '—'}）重算：")
     if same:
-        return [head + f"底部阶段仍是“{rv['stage_now']}”，稳市资金托底标记不变，**结论不变**"]
-    return [head + f"**有变化**——底部阶段 {rv['stage_then']} → {rv['stage_now']}"
+        return [head + f"按当天条件，底部阶段仍是“{rv['stage_now']}”，稳市资金托底标记不变，**结论不变**"]
+    return [head + f"**有变化**——按当天条件，底部阶段 {rv['stage_then']} → {rv['stage_now']}"
             + ("；" + "；".join(diff) if diff else "")
             + "。当天摘要不改，以今天这一行为准"]
 
@@ -779,7 +812,7 @@ def render(rep: dict) -> str:
         L += [f"**注意：中证全指只到 {rep['data_through']}，今天的判断还没算进去。**", ""]
     L += shock_lines(rep)
     L += ["## 一、底部", "",
-          f"- 阶段：**{b['stage']}**（未见底 → 恐慌已现 → 政策底已现 → 市场底确认）",
+          *stage_lines(b),
           f"- 中证全指距 52 周高点：{pct(b['drawdown_52w'])}",
           f"- 最近一次政策底：{b['policy_bottom_last'] or '无'}；二次探底中：{'是' if b['second_dip'] else '否'}",
           f"- 最近一次市场底确认：{b['market_bottom_last'] or '无'}",
@@ -889,21 +922,37 @@ def weekly(day: pd.Timestamp, status: dict) -> tuple[dict, str]:
         L.append("本周没有盘后摘要（试运行刚开始，或本周没有交易日）。")
         return rep, "\n".join(L) + "\n"
     first, last = week[0], week[-1]
+    hist = [json.loads(p.read_text(encoding="utf-8")) for p in files if pd.Timestamp(p.name[:10]) <= day]
+
+    def cell(w):
+        """逐日表的“底部”一格：确认之后保留 20 个交易日，当天条件不够的注明。"""
+        s_ = BV.short(w, [h for h in hist if h["date"] < w["date"]])
+        return s_ + ("（当天条件不够）" if s_ == BV.CONFIRMED and BV.today_stage(w) != BV.CONFIRMED else "")
     L += ["## 本周每天", "", "| 日期 | 中证全指 | 底部 | 趋势转坏 | 主线过热 | 大盘热度 | 风险警报 |", "|---|---|---|---|---|---|---|"]
     for w in week:
-        L.append(f"| {w['date']} | {pct(w['breadth']['index_r1'], 2, True)} | {w['bottom']['stage']} | "
+        L.append(f"| {w['date']} | {pct(w['breadth']['index_r1'], 2, True)} | {cell(w)} | "
                  f"{'生效中' if w['top']['tier2_trend_break']['active'] else '—'} | "
                  f"{'、'.join(x['name'] for x in w['top']['tier1_mainline_overheat']) or '—'} | {num(w['top']['market_heat'])} | {w['risk']['level']} |")
+    L += [""] + [f"- {w['date']}：{BV.FIXED[w['date']][1]}" for w in week if w["date"] in BV.FIXED] + [
+        f"- 市场底确认之后，“底部”一栏保留 {BV.HOLD} 个交易日，当天条件不够的在括号里注明"]
     a = {x["name"] for x in first["mainlines"]["current"]}
     b = {x["name"] for x in last["mainlines"]["current"]}
     L += ["", "## 主线变化", "", f"- 本周末的主线：{'、'.join(sorted(b)) or '无'}",
           f"- 新进：{'、'.join(sorted(b - a)) or '无'}；移出：{'、'.join(sorted(a - b)) or '无'}", ""]
     rep["mainlines_end"], rep["new"], rep["removed"] = sorted(b), sorted(b - a), sorted(a - b)
     if last.get("indices"):
+        end = last["data_through"]
+        if any(x["date"] != end for x in last["indices"]):       # 盘后没更新的指数，用周末补到的数换上
+            try:
+                fresh = {x["code"]: x for x in indices_table(pd.Timestamp(end)) if x["date"] == end}
+                last["indices"] = [x if x["date"] == end else fresh.get(x["code"], x) for x in last["indices"]]
+            except Exception as e:  # noqa: BLE001
+                print(f"周末补指数没成：{e}")
         L += ["## 主要指数本周", "", "| 指数 | 收盘 | 本周涨跌 | 相对 60 日线 | 相对 250 日线 |", "|---|---|---|---|---|"]
         for x in last["indices"]:
             L.append(f"| {x['name']} | {num(x['close'])} | {pct(x.get('wtd'), 1, True)} | {pct(x.get('vs_ma60'), 1, True)} | {pct(x.get('vs_ma250'), 1, True)} |")
-        L.append("")
+        late = [f"{x['name']}（到 {x['date']}）" for x in last["indices"] if x["date"] != end]
+        L += ([f"{'、'.join(late)} 没有更新到本周最后一个交易日。"] if late else []) + [""]
         rep["indices"] = last["indices"]
     wk = last.get("week") or {}
     if wk:
@@ -919,8 +968,14 @@ def weekly(day: pd.Timestamp, status: dict) -> tuple[dict, str]:
            if dcl.get("active") else "- 现在不在跌超 10% 的下跌里"), ""]
     rep["shock_episodes"], rep["decline"] = shocks, dcl
     tp = last.get("top") or {}
+    days_ = BV.confirm_days(last, hist)
+    stage_ = BV.short(last, hist)
+    rep["bottom_end"] = {"stage": stage_, "stage_text": BV.text(stage_, days_), "stage_today": BV.today_stage(last), "confirm_days": days_}
+    t2_ = tp.get("tier2_trend_break") or {}
+    conflict = bool(days_ and t2_.get("active") and (t2_.get("last_signal") or "") > days_[-1])
     L += ["## 本周末的顶底", "",
-          f"- 底部：{last['bottom']['stage']}；第二档·趋势转坏：{'生效中' if tp.get('tier2_trend_break', {}).get('active') else '未出现'}；"
+          f"- 底部：{BV.text(stage_, days_)}" + ("" if BV.today_stage(last) == stage_ else "，周末按当天条件不够确认")
+          + (f"，**确认之后，{t2_['last_signal'][5:]} 又报出趋势转坏**，两个信号方向相反" if conflict else "") + f"；第二档·趋势转坏：{'生效中' if tp.get('tier2_trend_break', {}).get('active') else '未出现'}；"
           f"第一档·主线过热：{'、'.join(x['name'] for x in tp.get('tier1_mainline_overheat', [])) or '无'}；大盘热度 {num(tp.get('market_heat'))}", ""]
     if status.get("fails"):
         L.append("没取到：" + "；".join(status["fails"]))
