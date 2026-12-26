@@ -1,0 +1,55 @@
+name: tryrun
+# 试跑（只能手动运行）：用真实数据跑一遍盘后和周报摘要，把新旧摘要的差别打印在日志里。
+# 不提交任何文件，不写回缓存，不影响每天的管线。改了 daily/、validate/ 之后先在测试分支上跑它。
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "盘后摘要的日期 YYYY-MM-DD（要是最近一个交易日）"
+        required: true
+      sunday:
+        description: "周报的日期（周日）"
+        required: true
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: for t in tests/test_*.py; do python "$t"; done
+      - name: Restore raw data (private cache)
+        uses: actions/cache/restore@v4
+        with:
+          path: data/cache
+          key: ashare-raw-v1-none
+          restore-keys: ashare-raw-v1-
+          fail-on-cache-miss: true
+      - name: Live check of the three CSI 2000 sources and the calendar
+        run: |
+          python - <<'PY'
+          import sys; sys.path.insert(0, "daily")
+          import fetch as F
+          for n, fn in (("em_quote", lambda: F.em_quote("2.932000")), ("em_delay", lambda: F.em_quote("2.932000", "push2delay")), ("csindex", lambda: F.cs_quote("932000"))):
+              try: print(n, fn())
+              except Exception as e: print(n, "失败", e)
+          c = F.trade_calendar(); y = [d for d in c if d.year == 2027]
+          print("日历到", c[-1].date(), "；2027 年交易日", len(y), "天；前 3 天", [str(d.date()) for d in y[:3]])
+          PY
+      - name: Weekly digest
+        env: {SUN: "${{ inputs.sunday }}"}
+        run: python daily/update.py --mode weekly --date "$SUN"
+      - name: Close digest
+        env: {DAY: "${{ inputs.date }}"}
+        run: python daily/update.py --mode close --date "$DAY"
+      - name: Diff against the committed digest
+        env: {DAY: "${{ inputs.date }}"}
+        run: |
+          python tools/highlight_check.py --mode close --date "$DAY"
+          echo "======== 新旧摘要的差别"
+          git diff --stat -- results/daily
+          git --no-pager diff -U0 -- "results/daily/${DAY}_close.json" results/daily/status.json
