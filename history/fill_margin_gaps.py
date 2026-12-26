@@ -32,11 +32,11 @@ def szse(day: pd.Timestamp) -> dict | None:
     def go():
         r = requests.get(URL, params={"SHOWTYPE": "JSON", "CATALOGID": "1837_xxpl", "txtDate": f"{day:%Y-%m-%d}", "tab1PAGENO": "1",
                                       "random": f"{np.random.rand():.12f}"},
-                         headers={**UA, "Referer": "https://www.szse.cn/disclosure/margin/margin/index.html"}, timeout=30)
+                         headers={**UA, "Referer": "https://www.szse.cn/disclosure/margin/margin/index.html"}, timeout=(8, 12))
         r.raise_for_status()
         return r.json()
 
-    j = retry(go, tries=4)[0]
+    j = retry(go, tries=3, wait=1.5)[0]
     if not j.get("data"):
         return None
     if f"{day:%Y-%m-%d}" not in json.dumps(j.get("metadata", {}), ensure_ascii=False):
@@ -117,6 +117,8 @@ def main() -> int:
             v = None
         if v is None or not (float(v["融资余额"]) > 0):
             failed.append(d)
+            if len(failed) >= 8:                                  # 对方不通就早点停，别一天一天耗着
+                raise SystemExit(f"深交所连不上（{len(failed)} 天没取到），停止，什么都不写")
         else:
             rows.append({"日期": f"{d:%Y%m%d}", **v})
         if i % 50 == 0:
@@ -148,6 +150,9 @@ def main() -> int:
     (ROOT / "data" / "slow").mkdir(parents=True, exist_ok=True)
     (ROOT / "data" / "slow" / "margin_fill.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(rep, ensure_ascii=False, indent=1), flush=True)
+    if "--strict" in sys.argv and (failed or rep["days_without_balance_after"] or rep["max_daily_change_since_2012"] > 0.12):
+        print("没补全或还有不正常的跳变：不写回缓存", flush=True)
+        return 1
     return 0
 
 

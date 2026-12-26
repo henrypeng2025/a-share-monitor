@@ -78,7 +78,9 @@ jobs:
           PY
       - name: Fill the missing days
         if: env.STAGE != 'verify'
-        run: python history/fill_margin_gaps.py
+        timeout-minutes: 20
+        run: |
+          if [ "$STAGE" = apply ]; then python history/fill_margin_gaps.py --strict; else python history/fill_margin_gaps.py; fi
       - name: After and compare
         if: env.STAGE == 'check'
         run: |
