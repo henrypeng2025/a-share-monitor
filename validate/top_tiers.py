@@ -119,7 +119,9 @@ def market_heat(idx: pd.Series, m: pd.DataFrame, mg: pd.DataFrame) -> pd.DataFra
     x = pd.DataFrame(index=idx.index)
     x["turn"] = (amt / m["float_mv"]).rolling(5).mean()
     if len(mg):
-        x["mbuy"] = (mg["buy"].reindex(idx.index) / amt).rolling(5).mean()
+        # 融资买入额第二天才公布：最新一天没有数时用最近一个已算出的 5 日均值（最多往前 3 天，2026-12-26 起）。
+        # 之前实盘最新一天这一项是空的，热度只按其余 5 项平均，和第二天补齐后的数能差 0.07 左右。历史每天都有数，不受影响。
+        x["mbuy"] = (mg["buy"].reindex(idx.index) / amt).rolling(5).mean().ffill(limit=3)
     x["zt"] = m["Z"].rolling(5).mean()
     x["h5"] = m["H"].rolling(5).max()
     x["a20"] = m["above20"]

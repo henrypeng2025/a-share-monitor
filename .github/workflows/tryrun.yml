@@ -46,6 +46,25 @@ jobs:
       - name: Close digest
         env: {DAY: "${{ inputs.date }}"}
         run: python daily/update.py --mode close --date "$DAY"
+      - name: Market heat on the latest day, with and without that day's margin data
+        run: |
+          python - <<'PY'
+          import sys; sys.path.insert(0, "validate")
+          import numpy as np, pandas as pd
+          from states import CACHE, read_index, read_margin
+          import top_tiers as T
+          m = pd.read_parquet(CACHE / "market_daily.parquet"); idx = read_index("000985"); idx = idx[idx.index.isin(m.index)]; mg = read_margin()
+          full = T.market_heat(idx, m.reindex(idx.index), mg)
+          rows = []
+          for d in idx.index[-15:]:
+              i = idx[:d]; mm = m.reindex(i.index); g = mg[mg.index < d]
+              new = T.market_heat(i, mm, g).iloc[-1]
+              g0 = g.copy(); g0.loc[g0.index >= i.index[-6], "buy"] = np.nan          # 旧写法：最新一天这一项是空的（往前 3 天也没有可用的）
+              old = T.market_heat(i, mm, g0).iloc[-1]
+              rows.append([f"{d:%m-%d}", *(round(float(v), 3) for v in (full.loc[d, "heat"], old["heat"], new["heat"], full.loc[d, "heat5y"], old["heat5y"], new["heat5y"]))])
+          t = pd.DataFrame(rows, columns=["日期", "补齐后", "旧写法", "新写法", "五年补齐后", "五年旧", "五年新"]); print(t.to_string(index=False))
+          print("平均误差：近一年 旧 %.3f 新 %.3f；近五年 旧 %.3f 新 %.3f" % tuple((t[a] - t[b]).abs().mean() for a, b in (("旧写法", "补齐后"), ("新写法", "补齐后"), ("五年旧", "五年补齐后"), ("五年新", "五年补齐后"))))
+          PY
       - name: Diff against the committed digest
         env: {DAY: "${{ inputs.date }}"}
         run: |
