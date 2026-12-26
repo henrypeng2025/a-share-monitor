@@ -42,6 +42,8 @@ REC_TOP2 = ("趋势转坏的历史战绩：2005 年以来 14 轮 20% 以上的�
             "2010 年以来报出时离高点的跌幅中位数约 9%；急跌时会晚：2005–2009 年有 3 轮跌了 14%–20% 才报，"
             "另一轮（2008 年 5–11 月）下跌时，1 月报出的提示一直挂着没解除。"
             "2010 年以来平均每年约 1.7 次假警报，假警报之后 60 个交易日平均又涨 5%。")
+HEAT_FIX = "2026-12-26"      # 这天起融资买入额当天没公布时用最近的数（top_tiers.market_heat）；之前实盘的热度平均偏低 0.05
+HEAT_NOTE = "12-28 起热度的算法补上了当天还没公布的融资买入额，12-25 及以前的摘要平均偏低约 0.05，和那几天比时要留意。"
 REC_NOTE = "两档顶部提示都没达到事先定的过关标准，只作提示。"
 REC_DEEPEN = ("“跌满 10% 并得到确认”这条规则检验没过关：已结束的 19 轮里，及时报出的 14 轮有 7 轮最终跌满 20%，"
               "没报出的 5 轮有 2 轮，分不出深浅。所以不作提示，上面三项只是事实。")
@@ -842,7 +844,8 @@ def render(rep: dict) -> str:
         L.append("- 偏热（热度 ≥ 0.90，但比近 60 日低点高不到 " + f"{rm:.0%}，不算顶部提示）：" +
                  "、".join(f"{x['name']}（热度 {num(x['heat'])}，比低点高 {pct(x.get('rally60'), 0)}）" for x in t["mainline_warm"]))
     L += [f"- 大盘热度：{num(t['market_heat'])}（近一年各项分位的平均，1 为最热）；按近五年算 {num(t['market_heat_5y'])}"
-          f"{'，**大级别过热**' if t['big_overheat'] else ''}。大盘最热时历史上多半还会再涨一段，不当卖点。",
+          f"{'，**大级别过热**' if t['big_overheat'] else ''}。大盘最热时历史上多半还会再涨一段，不当卖点。"
+          + (HEAT_NOTE if rep["date"] <= "2027-01-08" else ""),
           *[f"- {x}" for x in t.get("records", [REC_TOP1, REC_TOP2, REC_NOTE])], "",
           *decline_lines(rep),
           "## 三、主线（只描述现状）", ""]
@@ -934,7 +937,8 @@ def weekly(day: pd.Timestamp, status: dict) -> tuple[dict, str]:
                  f"{'生效中' if w['top']['tier2_trend_break']['active'] else '—'} | "
                  f"{'、'.join(x['name'] for x in w['top']['tier1_mainline_overheat']) or '—'} | {num(w['top']['market_heat'])} | {w['risk']['level']} |")
     L += [""] + [f"- {w['date']}：{BV.FIXED[w['date']][1]}" for w in week if w["date"] in BV.FIXED] + [
-        f"- 市场底确认之后，“底部”一栏保留 {BV.HOLD} 个交易日，当天条件不够的在括号里注明"]
+        f"- 市场底确认之后，“底部”一栏保留 {BV.HOLD} 个交易日，当天条件不够的在括号里注明"] + (
+        ["- 大盘热度照当天摘要：12-25 及以前的数没算进当天还没公布的融资买入额，平均偏低约 0.05（12-28 起已补上）"] if first["date"] < HEAT_FIX else [])
     a = {x["name"] for x in first["mainlines"]["current"]}
     b = {x["name"] for x in last["mainlines"]["current"]}
     L += ["", "## 主线变化", "", f"- 本周末的主线：{'、'.join(sorted(b)) or '无'}",
