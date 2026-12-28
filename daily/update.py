@@ -173,6 +173,11 @@ def main():
     run("validate/mainline.py")
     run("validate/states.py")
     run("daily/digest.py", "--mode", a.mode, "--date", f"{day:%Y-%m-%d}", "--status", json.dumps(status, ensure_ascii=False))
+    if a.mode == "close":
+        try:       # 账本只记录和对账，出错不影响摘要；没更新到的话周报会写明
+            run("daily/ledger.py", "--date", f"{day:%Y-%m-%d}")
+        except Exception as e:  # noqa: BLE001
+            F.log(f"账本没写成：{F.clean(e, 120)}")
     write_status(day, trading_day=True, basis="行情", calendar_through=cal_through,
                  **{a.mode: {"quote_time": status["quote_time"], "written_beijing": f"{F.now_bj():%Y-%m-%d %H:%M}"}})
 

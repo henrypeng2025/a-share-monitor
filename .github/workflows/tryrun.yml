@@ -65,6 +65,12 @@ jobs:
           t = pd.DataFrame(rows, columns=["日期", "补齐后", "旧写法", "新写法", "五年补齐后", "五年旧", "五年新"]); print(t.to_string(index=False))
           print("平均误差：近一年 旧 %.3f 新 %.3f；近五年 旧 %.3f 新 %.3f" % tuple((t[a] - t[b]).abs().mean() for a, b in (("旧写法", "补齐后"), ("新写法", "补齐后"), ("五年旧", "五年补齐后"), ("五年新", "五年补齐后"))))
           PY
+      - name: Ledger and the weekly section built from it
+        env: {DAY: "${{ inputs.date }}", SUN: "${{ inputs.sunday }}"}
+        run: |
+          echo "======== 账本"; cat results/daily/ledger.md
+          python daily/ledger.py --date "$DAY" > /tmp/again.md; cmp /tmp/again.md <(cat results/daily/ledger.md; echo) && echo "重跑一次，结果一样"
+          python daily/digest.py --mode weekly --date "$SUN" > /tmp/week.md; echo "======== 周报里的对账"; sed -n '/本周判断的对账/,$p' /tmp/week.md
       - name: Diff against the committed digest
         env: {DAY: "${{ inputs.date }}"}
         run: |

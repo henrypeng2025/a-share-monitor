@@ -21,6 +21,7 @@ import bottom_view as BV  # noqa: E402
 from states import CACHE, etf_groups, policy_events, read_index, read_margin  # noqa: E402
 from top_tiers import W1, market_heat, pct_rank  # noqa: E402
 import shock_depth as SD  # noqa: E402
+import ledger as LG  # noqa: E402
 
 OUT = ROOT / "results" / "daily"
 MODE_CN = {"close": "盘后", "intraday": "盘中", "weekly": "周报"}
@@ -981,6 +982,10 @@ def weekly(day: pd.Timestamp, status: dict) -> tuple[dict, str]:
           f"- 底部：{BV.text(stage_, days_)}" + ("" if BV.today_stage(last) == stage_ else "，周末按当天条件不够确认")
           + (f"，**确认之后，{t2_['last_signal'][5:]} 又报出趋势转坏**，两个信号方向相反" if conflict else "") + f"；第二档·趋势转坏：{'生效中' if tp.get('tier2_trend_break', {}).get('active') else '未出现'}；"
           f"第一档·主线过热：{'、'.join(x['name'] for x in tp.get('tier1_mainline_overheat', [])) or '无'}；大盘热度 {num(tp.get('market_heat'))}", ""]
+    try:
+        L += LG.weekly_lines(LG.load(), first["date"], last["date"])
+    except Exception as e:  # noqa: BLE001
+        L += ["## 本周判断的对账（账本）", "", f"账本读取出错，对账缺这一节：{type(e).__name__}", ""]
     if status.get("fails"):
         L.append("没取到：" + "；".join(status["fails"]))
     return rep, "\n".join(L) + "\n"
