@@ -228,10 +228,10 @@ def summary_lines(events: list[dict]) -> list[str]:
             continue
         if k == "市场底确认":
             z = [e for e in ev if e.get("index_r60") is not None]
-            got = f"满 60 日的 {len(z)} 次" + (f"，其中上涨 {sum(e['index_r60'] > 0 for e in z)} 次" if z else "")
+            got = f"满 60 日的 {len(z)} 次" + (f"，其中上涨的 {sum(e['index_r60'] > 0 for e in z)} 次" if z else "")
         elif k in ("主线过热", "冲击日"):
             z = [e for e in ev if e.get("passage20")]
-            got = f"有结果的 {len(z)} 次" + ("".join(f"，{w} {sum(e['passage20'] == w for e in z)} 次" for w in ("先跌 5%", "先涨 5%", "都没碰到")) if z else "")
+            got = f"有结果的 {len(z)} 次" + ("：" + "、".join(f"{w}的 {sum(e['passage20'] == w for e in z)} 次" for w in ("先跌 5%", "先涨 5%", "都没碰到")) if z else "")
         elif k == "趋势转坏":
             z = [e for e in ev if e.get("broke60") is not None]
             got = f"有结果的 {len(z)} 次" + (f"，又跌 5% 以上的 {sum(e['broke60'] for e in z)} 次" if z else "")

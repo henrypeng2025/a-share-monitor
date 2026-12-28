@@ -88,7 +88,7 @@ assert "revoked" not in ev[1]
 # 写出来：汇总、周报这一节、账本没跟上时要写明、没有账本时不报错
 led = {"since": L.SINCE, "through": D[6], "events": [e, t, h], "closed_on": {f"{L.key(e)}|20": D[6], f"{L.key(h)}|top3": D[5]}}
 w = "\n".join(L.weekly_lines(led, D[3], D[6]))
-assert "本周到期：市场底确认" in w and "满 60 日的 1 次，其中上涨 1 次" in w and "没跟上" not in w and "不是买入建议" in w, w
+assert "本周到期：市场底确认" in w and "满 60 日的 1 次，其中上涨的 1 次" in w and "没跟上" not in w and "不是买入建议" in w, w
 assert "没跟上本周最后一个交易日" in "\n".join(L.weekly_lines(led, D[3], D[8]))
 assert "没有写出来" in "\n".join(L.weekly_lines(None, D[3], D[6]))
 assert "不是买入建议" not in "\n".join(L.weekly_lines(led | {"closed_on": {}}, D[3], D[6]))      # 早就满期的强势股不再列表格
