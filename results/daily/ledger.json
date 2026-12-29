@@ -1,0 +1,67 @@
+{
+ "since": "2026-12-10",
+ "through": "2026-12-29",
+ "events": [
+  {
+   "kind": "市场底确认",
+   "date": "2026-12-10",
+   "days": 13,
+   "index_now": -0.0363
+  },
+  {
+   "kind": "市场底确认",
+   "date": "2026-12-18",
+   "days": 7,
+   "index_now": -0.0281
+  },
+  {
+   "kind": "主线过热",
+   "date": "2026-12-21",
+   "l2": "6301",
+   "name": "电机Ⅱ",
+   "days": 6,
+   "index_now": -0.0371,
+   "ind_now": -0.0549,
+   "passage20": "先跌 5%",
+   "broke60": true,
+   "top3": [
+    {
+     "code": "603370",
+     "name": "华新精科",
+     "r20_at_alert": 0.7262,
+     "ret": -0.1198,
+     "vs_index": -0.0951,
+     "note": ""
+    },
+    {
+     "code": "003021",
+     "name": "兆威机电",
+     "r20_at_alert": 0.3016,
+     "ret": -0.1063,
+     "vs_index": -0.0816,
+     "note": ""
+    },
+    {
+     "code": "603728",
+     "name": "鸣志电器",
+     "r20_at_alert": 0.299,
+     "ret": -0.002,
+     "vs_index": 0.0227,
+     "note": ""
+    }
+   ],
+   "top3_start": "2026-12-22",
+   "top3_days": 5,
+   "top3_index": -0.0247,
+   "top3_done": false
+  },
+  {
+   "kind": "趋势转坏",
+   "date": "2026-12-23",
+   "days": 4,
+   "index_now": -0.0104,
+   "broke60": null
+  }
+ ],
+ "closed_on": {}
+}
